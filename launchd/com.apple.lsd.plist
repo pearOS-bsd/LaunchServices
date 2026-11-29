@@ -8,6 +8,8 @@
 	<dict>
 		<key>com.apple.lsd.mapdb</key>
 		<true/>
+		<key>com.apple.lsd.modifydb</key>
+		<true/>
 	</dict>
 	<key>Program</key>
 	<string>/usr/libexec/pearos/lsd</string>
