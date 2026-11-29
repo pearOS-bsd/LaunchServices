@@ -1,8 +1,13 @@
 /* Registration of an application in the Launch Services database: the Bundle record (588 bytes), its Alias (CFURL bookmark data), its strings, property lists and
  * bindings, shaped like what the Mac's lsd writes.  Layout and evidence: research/docs/LAUNCHSERVICES-WIRE.md 5.6, 5.10-5.13 (and tools/launchservices/lsapp.py,
- * the research writer this follows field by field).  Claims, types, services and plugins are not written yet.  Our own code (BSD-2-Clause). */
+ * the research writer this follows field by field).  Claims, types and services are not written yet.  Plug-ins: research 13.  Our own code (BSD-2-Clause). */
 #import <Foundation/Foundation.h>
 #import <sys/stat.h>
+#import <mach-o/loader.h>
+#import <mach-o/fat.h>
+#import <libkern/OSByteOrder.h>
+
+extern unsigned char *CC_SHA1(const void *data, uint32_t len, unsigned char *md);	/* libcommonCrypto (in libSystem) */
 #import "../store/lsdb.h"
 #import "apps.h"
 
@@ -96,6 +101,189 @@ uint32_t LSDVolumeContainer(ls_db *db)
 	return ls_unit(db, LS_T_CONTAINER, rec, sizeof rec);
 }
 
+/* The LC_UUIDs of the slices of a Mach-O file (thin or fat), as upper-case UUID strings */
+static NSArray<NSString *> *MachOUUIDs(NSString *file)
+{
+	NSData *d = [NSData dataWithContentsOfFile: file options: NSDataReadingMappedIfSafe error: NULL];
+	NSMutableArray *out = [NSMutableArray array];
+	const uint8_t *b = d.bytes; size_t n = d.length;
+	void (^thin)(size_t, size_t) = ^(size_t off, size_t len) {
+		if (off + sizeof(struct mach_header_64) > n || off + len > n) return;
+		const struct mach_header_64 *h = (const void *)(b + off);
+		if (h->magic != MH_MAGIC_64 && h->magic != MH_MAGIC) return;
+		size_t lc = off + (h->magic == MH_MAGIC_64 ? sizeof(struct mach_header_64) : sizeof(struct mach_header));
+		for (uint32_t i = 0; i < h->ncmds && lc + 8 <= off + len; i++) {
+			const struct load_command *c = (const void *)(b + lc);
+			if (c->cmd == LC_UUID && lc + sizeof(struct uuid_command) <= n) {
+				NSUUID *u = [[NSUUID alloc] initWithUUIDBytes: ((const struct uuid_command *)c)->uuid];
+				[out addObject: u.UUIDString];
+			}
+			if (c->cmdsize == 0) break;
+			lc += c->cmdsize;
+		}
+	};
+	if (n >= 8 && OSSwapBigToHostInt32(*(const uint32_t *)b) == FAT_MAGIC) {
+		uint32_t k = OSSwapBigToHostInt32(((const struct fat_header *)b)->nfat_arch);
+		for (uint32_t i = 0; i < k && 8 + (i + 1) * sizeof(struct fat_arch) <= n; i++) {
+			const struct fat_arch *a = (const void *)(b + 8 + i * sizeof(struct fat_arch));
+			thin(OSSwapBigToHostInt32(a->offset), OSSwapBigToHostInt32(a->size));
+		}
+	} else thin(0, n);
+	return out;
+}
+
+/* +[NSUUID _LS_UUIDWithData:digestType:] with digest 1: SHA-1, the first 16 bytes, version 5, RFC 4122 variant */
+static NSString *SHA1UUID(NSData *d)
+{
+	unsigned char h[20];
+	CC_SHA1(d.bytes, (uint32_t)d.length, h);
+	h[6] = (h[6] & 0x0f) | 0x50; h[8] = (h[8] & 0x3f) | 0x80;
+	return [[NSUUID alloc] initWithUUIDBytes: h].UUIDString;
+}
+
+/* Extension points (ExtensionPoint records, 76 bytes; _LSRegisterExtensionPoint of LaunchServices 26.7.2, decompiled; research 13):
+ *   0 i32 registration time (CFAbsoluteTime)   4 S identifier   8 version[32] NSExtension.NSExtensionAttributes.NSExtensionPointVersion
+ *  40 S NSExtensionPointName (else the identifier)   44 u32 platform (1 macOS, 6 Mac Catalyst: the frameworks of /System/iOSSupport)
+ *  48 P the SDK dictionary   52 B Alias of the declaring framework   56 u32 parent Bundle (0 for a framework)   60 u32 type (1 if EXExtensionPointIsPublic)
+ *  64 u32 TCC policy (EXRequiresLegacyInfrastructure: 1; else EXTCCPolicy prompt-container-personality 1, prompt-host-personality 2, other 0)
+ *  68 u64 EXDiscoverFromHiddenApps.   Binding: ExtensionPointID[identifier].
+ * The SDK dictionary as the Mac stores it (all 325 records of the Mac VM): an ExtensionKit point (EXExtensionPointConfiguration) gets the keys of its
+ * configuration at the top level, an empty configuration and EXRequiresLegacyInfrastructure NO, as a plain bplist; an older point gets
+ * EXRequiresLegacyInfrastructure YES and is compacted like the other property lists. */
+static NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *gPoints;          /* "identifier platform" -> (unit, name string), for the database being built (a point exists once per platform: native and Catalyst) */
+static NSString *PointKey(NSString *ident, uint32_t platform) { return [NSString stringWithFormat: @"%@ %u", ident, platform]; }
+
+static uint32_t RegisterExtensionPoint(ls_db *db, NSString *ident, NSDictionary *sdk, NSString *framework, uint32_t platform)
+{
+	if (!ident.length || ![sdk isKindOfClass: [NSDictionary class]] || gPoints[PointKey(ident, platform)]) return 0;
+	NSMutableDictionary *d = [sdk mutableCopy];
+	NSDictionary *cfg = [d[@"EXExtensionPointConfiguration"] isKindOfClass: [NSDictionary class]] ? d[@"EXExtensionPointConfiguration"] : nil;
+	uint32_t plist;
+	if (cfg) {
+		[d addEntriesFromDictionary: cfg]; d[@"EXExtensionPointConfiguration"] = @{}; d[@"EXRequiresLegacyInfrastructure"] = @NO;
+		NSData *raw = [NSPropertyListSerialization dataWithPropertyList: d format: (NSPropertyListFormat)200 options: 0 error: NULL];
+		plist = raw ? ls_unit(db, LS_T_PROPERTYLIST, raw.bytes, raw.length) : 0;
+	} else {
+		d[@"EXRequiresLegacyInfrastructure"] = @YES;
+		plist = PlistUnit(db, d);
+	}
+	NSDictionary *attrs = [d[@"NSExtension"][@"NSExtensionAttributes"] isKindOfClass: [NSDictionary class]] ? d[@"NSExtension"][@"NSExtensionAttributes"] : nil;
+	NSString *name = [attrs[@"NSExtensionPointName"] isKindOfClass: [NSString class]] ? attrs[@"NSExtensionPointName"] : ident;
+	uint8_t b[76] = { 0 };
+	p32(b, 0, (uint32_t)(int32_t)CFAbsoluteTimeGetCurrent());
+	p32(b, 4, S(db, ident));
+	if ([attrs[@"NSExtensionPointVersion"] description].length) Version(b, 8, [attrs[@"NSExtensionPointVersion"] description]);
+	p32(b, 40, S(db, name)); p32(b, 44, platform); p32(b, 48, plist);
+	if (framework) {
+		NSData *bm = [[NSURL fileURLWithPath: framework isDirectory: YES] bookmarkDataWithOptions: 0 includingResourceValuesForKeys: nil relativeToURL: nil error: NULL];
+		if (bm) p32(b, 52, ls_unit(db, LS_T_ALIAS, bm.bytes, bm.length));
+	}
+	p32(b, 60, [d[@"EXExtensionPointIsPublic"] boolValue] ? 1 : 0);
+	NSString *tcc = [d[@"EXTCCPolicy"] isKindOfClass: [NSString class]] ? d[@"EXTCCPolicy"] : nil;
+	p32(b, 64, [d[@"EXRequiresLegacyInfrastructure"] boolValue] ? 1 : [tcc isEqualToString: @"prompt-container-personality"] ? 1 : [tcc isEqualToString: @"prompt-host-personality"] ? 2 : 0);
+	p64(b, 68, [d[@"EXDiscoverFromHiddenApps"] boolValue] ? 1 : 0);
+	uint32_t unit = ls_unit(db, LS_T_EXTENSIONPOINT, b, sizeof b);
+	if (!unit) return 0;
+	ls_bind(db, LS_T_EXTENSIONPOINTIDBINDING, S(db, ident), unit);
+	gPoints[PointKey(ident, platform)] = @[ @(unit), @(S(db, name)) ];
+	return unit;
+}
+
+/* the extension points the frameworks declare (Info.plist NSExtensionSDK), registered before any plug-in (the Mac registers them with the libraries) */
+NSUInteger LSDRegisterFrameworkExtensionPoints(ls_db *db)
+{
+	gPoints = [NSMutableDictionary dictionary];
+	NSUInteger n = 0;
+	NSArray *dirs = @[ @"/System/Library/Frameworks", @"/System/Library/PrivateFrameworks", @"/System/iOSSupport/System/Library/Frameworks", @"/System/iOSSupport/System/Library/PrivateFrameworks" ];
+	for (NSString *dir in dirs)
+		for (NSString *name in [[[NSFileManager defaultManager] contentsOfDirectoryAtPath: dir error: NULL] sortedArrayUsingSelector: @selector(compare:)]) {
+			if (![name.pathExtension isEqualToString: @"framework"]) continue;
+			NSString *fw = [dir stringByAppendingPathComponent: name];
+			NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile: [fw stringByAppendingPathComponent: @"Resources/Info.plist"]] ?: [NSDictionary dictionaryWithContentsOfFile: [fw stringByAppendingPathComponent: @"Versions/A/Resources/Info.plist"]];
+			NSDictionary *sdk = [info[@"NSExtensionSDK"] isKindOfClass: [NSDictionary class]] ? info[@"NSExtensionSDK"] : nil;
+			for (NSString *ident in [sdk.allKeys sortedArrayUsingSelector: @selector(compare:)])
+				if (RegisterExtensionPoint(db, ident, sdk[ident], fw, [dir hasPrefix: @"/System/iOSSupport"] ? 6 : 1)) n++;
+		}
+	return n;
+}
+
+/* A plug-in (an .appex), the Plugin record (212 bytes) of _LSRegisterPlugin (LaunchServices 26.7.2, decompiled; research/docs/LAUNCHSERVICES-WIRE.md 13):
+ * the base fields of a bundle (0..148, as in Bundle), then
+ *   148 u32 flags (0 for the plug-ins of an application or of ExtensionKit, 2 for those of a framework)   152 S pluginIdentifier (CFBundleIdentifier)
+ *   156 S a second identifier (0)   160 S extension point identifier   164 S the name of its ExtensionPoint record (0 when the point is not registered)
+ *   168 version[32] NSExtensionPointVersion   200 S the plug-in's UUID string   204 u32 the parent Bundle unit (0 if none)   208 A type declarations (0)
+ * The UUID: for redactable (secured system) content SHA1UUID(bookmark data + the slices' Mach-O UUID strings, sorted), checked on all 552 such records of
+ * the Mac; else a random one (CFUUIDCreate).  Bindings: PluginBundleID[152], PluginProtocol[160], PluginUUID[200]. */
+static uint32_t RegisterPlugin(ls_db *db, NSString *path, uint32_t parent, uint32_t container, uint32_t flags)
+{
+	NSString *real = [path stringByResolvingSymlinksInPath];
+	NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile: [real stringByAppendingPathComponent: @"Contents/Info.plist"]];
+	NSString *bid = info[@"CFBundleIdentifier"], *exe = info[@"CFBundleExecutable"] ?: @"";
+	NSDictionary *ext = [info[@"NSExtension"] isKindOfClass: [NSDictionary class]] ? info[@"NSExtension"] : nil;
+	NSDictionary *exa = [info[@"EXAppExtensionAttributes"] isKindOfClass: [NSDictionary class]] ? info[@"EXAppExtensionAttributes"] : nil;
+	NSString *ep = ext[@"NSExtensionPointIdentifier"] ?: exa[@"EXExtensionPointIdentifier"];
+	struct stat st;
+	if (!bid.length || !ep.length || stat(real.fileSystemRepresentation, &st) != 0) return 0;
+	BOOL system = [real hasPrefix: @"/System/"];
+	NSString *exefile = [real stringByAppendingPathComponent: [@"Contents/MacOS" stringByAppendingPathComponent: exe]];
+	NSArray *uuids = MachOUUIDs(exefile);
+	NSData *bm = [[NSURL fileURLWithPath: path isDirectory: YES] bookmarkDataWithOptions: 0 includingResourceValuesForKeys: nil relativeToURL: nil error: NULL];
+	uint8_t b[212] = { 0 };
+	if (bm) p32(b, 0, ls_unit(db, LS_T_ALIAS, bm.bytes, bm.length));
+	p32(b, 4, container);
+	p32(b, 8, S(db, exe)); p32(b, 12, S(db, bid));
+	p32(b, 24, 1); p32(b, 28, (uint32_t)(int32_t)CFAbsoluteTimeGetCurrent());
+	NSDictionary *attrs = [ext[@"NSExtensionAttributes"] isKindOfClass: [NSDictionary class]] ? ext[@"NSExtensionAttributes"] : nil;
+	Version(b, 32, [attrs[@"NSExtensionVersion"] description] ?: [info[@"CFBundleShortVersionString"] description] ?: [info[@"CFBundleVersion"] description]);
+	if (uuids.count) p32(b, 96, StringArray(db, uuids));
+	p32(b, 104, S(db, info[@"CFBundleName"])); p32(b, 112, S(db, info[@"CFBundleDisplayName"] ?: info[@"CFBundleName"]));
+	p32(b, 124, PlistUnit(db, info));
+	b[136] = system ? 1 : 0;
+	b[146] = system ? 0x31 : 0;                                       /* base flags: apple-internal, secured-system-content, redactable (as the Mac's system plug-ins) */
+	p32(b, 148, flags);
+	p32(b, 152, S(db, bid));
+	p32(b, 160, S(db, ep));
+	NSArray *pt = gPoints[PointKey(ep, 1)];					/* the point of the plug-in's platform (macOS; _LSPluginGetSDKDictionaryDataUnit: platform 2 looks for 6) */
+	if (pt) p32(b, 164, [pt[1] unsignedIntValue]);
+	if ([attrs[@"NSExtensionPointVersion"] description].length) Version(b, 168, [attrs[@"NSExtensionPointVersion"] description]);
+	NSString *uuid;
+	if (b[146] & 0x20) {
+		NSMutableData *d = [NSMutableData dataWithData: bm ?: [NSData data]];
+		for (NSString *u in [uuids sortedArrayUsingSelector: @selector(compare:)]) [d appendData: [u dataUsingEncoding: NSUTF8StringEncoding]];
+		uuid = SHA1UUID(d);
+	} else uuid = [NSUUID UUID].UUIDString;
+	p32(b, 200, S(db, uuid));
+	p32(b, 204, parent);
+	uint32_t unit = ls_unit(db, LS_T_PLUGIN, b, sizeof b);
+	if (!unit) return 0;
+	ls_bind(db, LS_T_PLUGINBUNDLEIDBINDING, S(db, bid), unit);
+	ls_bind(db, LS_T_PLUGINPROTOCOLBINDING, S(db, ep), unit);
+	ls_bind(db, LS_T_PLUGINUUIDBINDING, S(db, uuid), unit);
+	return unit;
+}
+
+/* the plug-ins inside a bundle: Contents/PlugIns and Contents/Extensions (*.appex) */
+static uint32_t RegisterPluginsOf(ls_db *db, NSString *bundle, uint32_t parent, uint32_t container, uint32_t flags)
+{
+	uint32_t ids[256]; size_t n = 0;
+	for (NSString *sub in @[ @"Contents/PlugIns", @"Contents/Extensions" ]) {
+		NSString *dir = [bundle stringByAppendingPathComponent: sub];
+		for (NSString *name in [[[NSFileManager defaultManager] contentsOfDirectoryAtPath: dir error: NULL] sortedArrayUsingSelector: @selector(compare:)])
+			if ([name.pathExtension isEqualToString: @"appex"] && n < 256) { uint32_t u = RegisterPlugin(db, [dir stringByAppendingPathComponent: name], parent, container, flags); if (u) ids[n++] = u; }
+	}
+	return n ? ls_array(db, ids, n) : 0;
+}
+
+/* the extensions of /System/Library/ExtensionKit/Extensions (EXEnumerator's list, registered first when the Mac seeds: research 12): no parent */
+NSUInteger LSDRegisterSystemExtensions(ls_db *db, uint32_t container)
+{
+	NSUInteger n = 0;
+	NSString *dir = @"/System/Library/ExtensionKit/Extensions";
+	for (NSString *name in [[[NSFileManager defaultManager] contentsOfDirectoryAtPath: dir error: NULL] sortedArrayUsingSelector: @selector(compare:)])
+		if ([name.pathExtension isEqualToString: @"appex"] && RegisterPlugin(db, [dir stringByAppendingPathComponent: name], 0, container, 0)) n++;
+	return n;
+}
+
 uint32_t LSDRegisterApplication(ls_db *db, NSString *path, uint32_t container)
 {
 	NSString *real = [path stringByResolvingSymlinksInPath];
@@ -159,6 +347,8 @@ uint32_t LSDRegisterApplication(ls_db *db, NSString *path, uint32_t container)
 	ls_bind(db, LS_T_BUNDLENAMEBINDING, S(db, real.lastPathComponent.lowercaseString), unit);
 	if ([info[@"CFBundleName"] length]) ls_bind(db, LS_T_BUNDLENAMEBINDING, S(db, info[@"CFBundleName"]), unit);
 	for (NSString *a in acts) ls_bind(db, LS_T_ACTIVITYTYPEBINDING, S(db, a), unit);
+	uint32_t plugs = RegisterPluginsOf(db, real, unit, container, 0);
+	if (plugs) { size_t len = 0; uint8_t *rec = ls_unit_payload(db, LS_T_BUNDLE, unit, &len); if (rec && len >= 524) p32(rec, 520, plugs); }	/* Bundle.plugins */
 	ls_set_sequence(db, seq);
 	return unit;
 }

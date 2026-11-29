@@ -89,6 +89,12 @@ uint32_t ls_unit(ls_db *db, uint32_t table, const void *payload, size_t len)
 	return t ? cs_unit_add(t, payload, len, 0) : 0;
 }
 
+uint8_t *ls_unit_payload(ls_db *db, uint32_t table, uint32_t unit, size_t *len)
+{
+	cs_table *t = cs_table_find(db->s, table);
+	return t ? cs_unit_payload(t, unit, len) : NULL;
+}
+
 uint32_t ls_array(ls_db *db, const uint32_t *ids, size_t n)
 {
 	int narrow = 1;
