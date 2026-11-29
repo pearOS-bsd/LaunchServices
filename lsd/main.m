@@ -69,9 +69,9 @@ static BOOL ReadPrevious(NSString *path, uint8_t uuid[16], uint64_t *seq)
 	if (!db) return NO;
 	/* the applications of the system, registered when the database is made (the Mac's lsd seeds its database the same way) */
 	uint32_t container = LSDVolumeContainer(db);
-	NSArray *dirs = @[ @"/System/Applications", @"/System/Applications/Utilities", @"/System/Library/CoreServices", @"/Applications", @"/Applications/Utilities" ];
-	NSUInteger napps = LSDRegisterApplicationsIn(db, dirs, container);
-	for (NSString *p in self.registered) if (![dirs containsObject: p.stringByDeletingLastPathComponent] && LSDRegisterApplication(db, p, container)) napps++;	/* the system ones are in already */
+	NSMutableSet *visited = [NSMutableSet set];
+	NSUInteger napps = LSDSeedApplications(db, container, visited);
+	for (NSString *p in self.registered) if (![visited containsObject: p.stringByStandardizingPath] && LSDRegisterApplication(db, p, container)) napps++;	/* the seeded ones are in already */
 	in.sequence = ls_sequence(db);
 	self.sequence = in.sequence;
 	size_t n = 0;

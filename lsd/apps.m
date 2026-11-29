@@ -171,3 +171,55 @@ NSUInteger LSDRegisterApplicationsIn(ls_db *db, NSArray<NSString *> *dirs, uint3
 			if ([name.pathExtension isEqualToString: @"app"] && LSDRegisterApplication(db, [dir stringByAppendingPathComponent: name], container)) n++;
 	return n;
 }
+
+/* The seeding of a new database, in the order of the Mac's -[LSDatabaseBuilder findAndRegisterApplicationBundles:] (LaunchServices 26.7.2, decompiled;
+ * research/docs/LAUNCHSERVICES-WIRE.md 12): the search paths of +[LSDatabaseBuilder searchPathsForDomain:] for the system domain (8), the local domain (2),
+ * then /System/Applications and the two Cryptex paths, then the user domain (1).  kDirectories is { CoreServices (10), Applications (1), Developer
+ * applications (3, system and local only), Library/ScriptingAdditions, Library/Services (not for the user), Library/Input Methods }; only paths that exist
+ * are kept, each visited once.  Every path is scanned as ApplyScanPath does: a bundle is registered and not entered; a package or a symbolic link is not
+ * entered; any other directory is entered, to any depth.  (Domains 0x40 and 0x1000 are asked too; pearOS has nothing there.) */
+static NSArray<NSString *> *SeedRoots(void)
+{
+	/* the sysdir search paths of the Mac (sysdir_start_search_path_enumeration, research/tools/launchservices/probes/sysdirs.m on macOS 26.7.2) */
+	NSString *home = NSHomeDirectory();
+	NSMutableArray *r = [NSMutableArray arrayWithArray: @[
+		@"/System/Library/CoreServices", @"/System/Cryptexes/App/System/Library/CoreServices",		/* system: CoreServices (10) */
+		@"/System/Applications", @"/System/Cryptexes/App/System/Applications",				/* Applications (1) */
+		@"/Developer/Applications",									/* Developer applications (3) */
+		@"/System/Library/ScriptingAdditions", @"/System/Cryptexes/App/System/Library/ScriptingAdditions",	/* Library (5) + the three names */
+		@"/System/Library/Services", @"/System/Cryptexes/App/System/Library/Services",
+		@"/System/Library/Input Methods", @"/System/Cryptexes/App/System/Library/Input Methods",
+		@"/Applications", @"/Developer/Applications",							/* local: no CoreServices */
+		@"/Library/ScriptingAdditions", @"/Library/Services", @"/Library/Input Methods",
+		@"/System/Applications", @"/System/Cryptexes/App/System/Applications", @"/System/Cryptexes/App/System/Library/CoreServices" ]];
+	if (home.length) [r addObjectsFromArray: @[ [home stringByAppendingPathComponent: @"Applications"],	/* user: no developer applications, no Services */
+		[home stringByAppendingPathComponent: @"Library/ScriptingAdditions"], [home stringByAppendingPathComponent: @"Library/Input Methods"] ]];
+	NSMutableArray *out = [NSMutableArray array];
+	for (NSString *p in r) { NSString *s = p.stringByStandardizingPath; BOOL dir = NO;
+		if ([[NSFileManager defaultManager] fileExistsAtPath: s isDirectory: &dir] && dir && ![out containsObject: s]) [out addObject: s]; }
+	return out;
+}
+
+static NSUInteger ScanPath(ls_db *db, NSString *path, uint32_t container, NSMutableSet *visited, int depth)
+{
+	NSFileManager *fm = [NSFileManager defaultManager];
+	NSDictionary *a = [fm attributesOfItemAtPath: path error: NULL];
+	if (!a || depth > 64 || [visited containsObject: path]) return 0;
+	[visited addObject: path];
+	if (depth > 0 && [a[NSFileType] isEqual: NSFileTypeSymbolicLink]) return 0;
+	if (![a[NSFileType] isEqual: NSFileTypeDirectory]) return 0;
+	NSString *ext = path.pathExtension;
+	if ([ext isEqualToString: @"app"]) return LSDRegisterApplication(db, path, container) ? 1 : 0;
+	if (depth > 0 && ext.length) return 0;			/* a package (a bundle that is not an application: not yet in our database) */
+	NSUInteger n = 0;
+	for (NSString *name in [[fm contentsOfDirectoryAtPath: path error: NULL] sortedArrayUsingSelector: @selector(compare:)])
+		if (![name hasPrefix: @"."]) n += ScanPath(db, [path stringByAppendingPathComponent: name], container, visited, depth + 1);
+	return n;
+}
+
+NSUInteger LSDSeedApplications(ls_db *db, uint32_t container, NSMutableSet *visited)
+{
+	NSUInteger n = 0;
+	for (NSString *root in SeedRoots()) n += ScanPath(db, root, container, visited, 0);
+	return n;
+}
