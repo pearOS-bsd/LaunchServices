@@ -68,6 +68,32 @@ static uint32_t StringArray(ls_db *db, NSArray<NSString *> *a)
 	for (NSString *s in a) if (n < 64) ids[n++] = S(db, s);
 	return ls_array(db, ids, n);
 }
+/* A LocalizedString unit (12 bytes: the array of language codes, the array of the strings in the same order, 0; decoded in research/docs/LAUNCHSERVICES-WIRE.md 5.14)
+ * of one Info.plist key of a bundle, from its localizations: Contents/Resources/<lang>.lproj/InfoPlist.strings, or InfoPlist.loctable (a property list of
+ * language -> table, as the bundles of macOS 14 and later have).  keys are tried in order (CFBundleDisplayName, then CFBundleName).  0 when there is none. */
+static uint32_t LocalizedNames(ls_db *db, NSString *bundle, NSArray<NSString *> *keys)
+{
+	NSString *res = [bundle stringByAppendingPathComponent: @"Contents/Resources"];
+	NSMutableDictionary<NSString *, NSString *> *by = [NSMutableDictionary dictionary];
+	NSDictionary *loc = [NSDictionary dictionaryWithContentsOfFile: [res stringByAppendingPathComponent: @"InfoPlist.loctable"]];
+	for (NSString *lang in loc) if ([loc[lang] isKindOfClass: [NSDictionary class]]) for (NSString *k in keys) { id v = loc[lang][k]; if ([v isKindOfClass: [NSString class]] && [v length]) { by[lang] = v; break; } }
+	for (NSString *d in [[NSFileManager defaultManager] contentsOfDirectoryAtPath: res error: NULL]) {
+		if (![d.pathExtension isEqualToString: @"lproj"]) continue;
+		NSString *lang = d.stringByDeletingPathExtension;
+		if ([lang isEqualToString: @"Base"] || by[lang]) continue;
+		NSDictionary *t = [NSDictionary dictionaryWithContentsOfFile: [[res stringByAppendingPathComponent: d] stringByAppendingPathComponent: @"InfoPlist.strings"]];
+		for (NSString *k in keys) { id v = t[k]; if ([v isKindOfClass: [NSString class]] && [v length]) { by[lang] = v; break; } }
+	}
+	if (!by.count) return 0;
+	NSArray *langs = [[by allKeys] sortedArrayUsingSelector: @selector(compare:)];
+	if (langs.count > 64) langs = [langs subarrayWithRange: NSMakeRange(0, 64)];
+	NSMutableArray *vals = [NSMutableArray array];
+	for (NSString *l in langs) [vals addObject: by[l]];
+	uint8_t u[12] = { 0 };
+	p32(u, 0, StringArray(db, langs)); p32(u, 4, StringArray(db, vals));
+	return ls_unit(db, LS_T_LOCALIZEDSTRING, u, sizeof u);
+}
+
 static void Version(uint8_t *b, size_t o, NSString *s)
 {
 	NSArray *parts = [s componentsSeparatedByString: @"."];
@@ -252,6 +278,7 @@ static uint32_t RegisterPlugin(ls_db *db, NSString *path, uint32_t parent, uint3
 	Version(b, 32, [attrs[@"NSExtensionVersion"] description] ?: [info[@"CFBundleShortVersionString"] description] ?: [info[@"CFBundleVersion"] description]);
 	if (uuids.count) p32(b, 96, StringArray(db, uuids));
 	p32(b, 104, S(db, info[@"CFBundleName"])); p32(b, 112, S(db, info[@"CFBundleDisplayName"] ?: info[@"CFBundleName"]));
+	p32(b, 116, LocalizedNames(db, real, @[ @"CFBundleDisplayName", @"CFBundleName" ])); p32(b, 108, LocalizedNames(db, real, @[ @"CFBundleName" ]));	/* localizedDisplayName, localizedShortDisplayName */
 	p32(b, 124, PlistUnit(db, info));
 	b[136] = system ? 1 : 0;
 	b[146] = system ? 0x31 : 0;                                       /* base flags: apple-internal, secured-system-content, redactable (as the Mac's system plug-ins) */
@@ -325,6 +352,7 @@ uint32_t LSDRegisterApplication(ls_db *db, NSString *path, uint32_t container)
 	p32(b, 24, 1); p32(b, 28, (uint32_t)now);                                          /* platform (1 = macOS), registration time */
 	Version(b, 32, info[@"CFBundleVersion"]);
 	p32(b, 104, S(db, info[@"CFBundleName"])); p32(b, 112, S(db, info[@"CFBundleDisplayName"] ?: info[@"CFBundleName"]));
+	p32(b, 116, LocalizedNames(db, real, @[ @"CFBundleDisplayName", @"CFBundleName" ])); p32(b, 108, LocalizedNames(db, real, @[ @"CFBundleName" ]));	/* localizedDisplayName, localizedShortDisplayName */
 	p32(b, 124, PlistUnit(db, info));
 	b[136] = tmp ? 0xff : ([real hasPrefix: @"/System/"] ? 1 : 0);                      /* containingDirectoryClass */
 	p32(b, 148, CLASS_APPLICATION);
