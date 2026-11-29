@@ -213,7 +213,22 @@ NSUInteger LSDRegisterFrameworkExtensionPoints(ls_db *db)
  *   156 S a second identifier (0)   160 S extension point identifier   164 S the name of its ExtensionPoint record (0 when the point is not registered)
  *   168 version[32] NSExtensionPointVersion   200 S the plug-in's UUID string   204 u32 the parent Bundle unit (0 if none)   208 A type declarations (0)
  * The UUID: for redactable (secured system) content SHA1UUID(bookmark data + the slices' Mach-O UUID strings, sorted), checked on all 552 such records of
- * the Mac; else a random one (CFUUIDCreate).  Bindings: PluginBundleID[152], PluginProtocol[160], PluginUUID[200]. */
+ * the Mac; else a random one (CFUUIDCreate), kept across rebuilds (LSDLoadKeptPluginUUIDs).  Bindings: PluginBundleID[152], PluginProtocol[160], PluginUUID[200]. */
+/* The random UUID of a plug-in outside the secured system content lives in the Mac's database, which survives restarts: lsd of pearOS builds the database again
+ * at each start, so it keeps the UUIDs it gave in a file next to the store (the plug-in's path, identifier and Mach-O UUIDs -> its UUID) and gives a plug-in
+ * the UUID it had before.  pluginkit clients and LSPlugInKitProxy lookups that cached a UUID keep finding the plug-in. */
+static NSDictionary *gKeptUUIDs;
+static NSMutableDictionary *gGivenUUIDs;
+void LSDLoadKeptPluginUUIDs(NSString *store)
+{
+	gKeptUUIDs = [NSDictionary dictionaryWithContentsOfFile: [store stringByAppendingString: @".pluginuuids"]] ?: @{};
+	gGivenUUIDs = [NSMutableDictionary dictionary];
+}
+void LSDSaveKeptPluginUUIDs(NSString *store)
+{
+	if (gGivenUUIDs) [gGivenUUIDs writeToFile: [store stringByAppendingString: @".pluginuuids"] atomically: YES];
+}
+
 static uint32_t RegisterPlugin(ls_db *db, NSString *path, uint32_t parent, uint32_t container, uint32_t flags)
 {
 	NSString *real = [path stringByResolvingSymlinksInPath];
@@ -251,7 +266,11 @@ static uint32_t RegisterPlugin(ls_db *db, NSString *path, uint32_t parent, uint3
 		NSMutableData *d = [NSMutableData dataWithData: bm ?: [NSData data]];
 		for (NSString *u in [uuids sortedArrayUsingSelector: @selector(compare:)]) [d appendData: [u dataUsingEncoding: NSUTF8StringEncoding]];
 		uuid = SHA1UUID(d);
-	} else uuid = [NSUUID UUID].UUIDString;
+	} else {
+		NSString *key = [NSString stringWithFormat: @"%@|%@|%@", real, bid, [[uuids sortedArrayUsingSelector: @selector(compare:)] componentsJoinedByString: @","]];
+		uuid = [gKeptUUIDs[key] isKindOfClass: [NSString class]] ? gKeptUUIDs[key] : [NSUUID UUID].UUIDString;
+		if (gGivenUUIDs) gGivenUUIDs[key] = uuid;
+	}
 	p32(b, 200, S(db, uuid));
 	p32(b, 204, parent);
 	uint32_t unit = ls_unit(db, LS_T_PLUGIN, b, sizeof b);

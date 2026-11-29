@@ -67,6 +67,7 @@ static BOOL ReadPrevious(NSString *path, uint8_t uuid[16], uint64_t *seq)
 	else { [[NSUUID UUID] getUUIDBytes: in.uuid]; in.sequence = 1; }
 	ls_db *db = ls_db_new(&in);
 	if (!db) return NO;
+	LSDLoadKeptPluginUUIDs(self.storePath);
 	/* the applications of the system, registered when the database is made (the Mac's lsd seeds its database the same way) */
 	uint32_t container = LSDVolumeContainer(db);
 	NSMutableSet *visited = [NSMutableSet set];
@@ -85,6 +86,7 @@ static BOOL ReadPrevious(NSString *path, uint8_t uuid[16], uint64_t *seq)
 	NSData *d = [NSData dataWithBytesNoCopy: b length: n freeWhenDone: YES];
 	NSString *tmp = [self.storePath stringByAppendingFormat: @".%d", getpid()];
 	BOOL ok = [d writeToFile: tmp options: 0 error: NULL] && chmod(tmp.fileSystemRepresentation, 0644) == 0 && rename(tmp.fileSystemRepresentation, self.storePath.fileSystemRepresentation) == 0;
+	if (ok) LSDSaveKeptPluginUUIDs(self.storePath);
 	Log(@"database %@: %lu bytes, sequence %llu: %s", self.storePath, (unsigned long)n, (unsigned long long)in.sequence, ok ? "written" : "FAILED");
 	return ok;
 }
