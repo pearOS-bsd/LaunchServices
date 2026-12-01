@@ -158,6 +158,51 @@ static NSArray<NSString *> *MachOUUIDs(NSString *file)
 	return out;
 }
 
+/*
+ * What the Mac's record says about the executable: the mask of its architectures (_sliceMask, seen in the Mac's store with lsregister -dump: x86_64 0x8, x86_64h 0x10, arm64 0x80, arm64e 0x100)
+ * and the minimum system and SDK versions of its x86_64 slice (LC_BUILD_VERSION or LC_VERSION_MIN_MACOSX, nibbles xxxx.yy.zz).  Without the mask Launch Services finds "no compatible
+ * executable" (-10661) and opens nothing.
+ */
+static void MachInfo(NSString *file, uint16_t *mask, uint32_t *minos, uint32_t *sdk)
+{
+	NSData *d = [NSData dataWithContentsOfFile: file options: NSDataReadingMappedIfSafe error: NULL];
+	const uint8_t *b = d.bytes; size_t n = d.length;
+	__block uint16_t m = 0; __block uint32_t lo = 0, hi = 0; __block BOOL native = NO;
+	void (^thin)(size_t, size_t) = ^(size_t off, size_t len) {
+		if (off + sizeof(struct mach_header_64) > n || off + len > n) return;
+		const struct mach_header_64 *h = (const void *)(b + off);
+		if (h->magic != MH_MAGIC_64) return;
+		uint32_t sub = (uint32_t)h->cpusubtype & 0xff;
+		BOOL x86 = h->cputype == 0x01000007;
+		if (x86) m |= sub == 8 ? 0x10 : 0x8;
+		else if (h->cputype == 0x0100000c) m |= sub == 2 ? 0x100 : 0x80;
+		if (!x86 && native) return;
+		size_t lc = off + sizeof(struct mach_header_64);
+		for (uint32_t i = 0; i < h->ncmds && lc + 8 <= off + len; i++) {
+			const uint32_t *w = (const void *)(b + lc);
+			if (w[0] == 0x32 /* LC_BUILD_VERSION */ && lc + 20 <= n) { lo = w[3]; hi = w[4]; }
+			else if (w[0] == 0x24 /* LC_VERSION_MIN_MACOSX */ && lc + 16 <= n) { lo = w[2]; hi = w[3]; }
+			if (w[1] == 0) break;
+			lc += w[1];
+		}
+		if (x86) native = YES;
+	};
+	if (n >= 8 && OSSwapBigToHostInt32(*(const uint32_t *)b) == FAT_MAGIC) {
+		uint32_t k = OSSwapBigToHostInt32(((const struct fat_header *)b)->nfat_arch);
+		for (uint32_t i = 0; i < k && 8 + (i + 1) * sizeof(struct fat_arch) <= n; i++) {
+			const struct fat_arch *a = (const void *)(b + 8 + i * sizeof(struct fat_arch));
+			thin(OSSwapBigToHostInt32(a->offset), OSSwapBigToHostInt32(a->size));
+		}
+	} else thin(0, n);
+	*mask = m; *minos = lo; *sdk = hi;
+}
+
+/* a version of the record (4 x u64: major, minor, patch, build) from the nibbles of a load command */
+static void MachVersion(uint8_t *b, size_t o, uint32_t v)
+{
+	p64(b, o, v >> 16); p64(b, o + 8, (v >> 8) & 0xff); p64(b, o + 16, v & 0xff); p64(b, o + 24, 0);
+}
+
 /* +[NSUUID _LS_UUIDWithData:digestType:] with digest 1: SHA-1, the first 16 bytes, version 5, RFC 4122 variant */
 static NSString *SHA1UUID(NSData *d)
 {
@@ -351,6 +396,16 @@ uint32_t LSDRegisterApplication(ls_db *db, NSString *path, uint32_t container)
 	p32(b, 8, S(db, [@"Contents/MacOS/" stringByAppendingString: exe])); p32(b, 12, S(db, bid));
 	p32(b, 24, 1); p32(b, 28, (uint32_t)now);                                          /* platform (1 = macOS), registration time */
 	Version(b, 32, info[@"CFBundleVersion"]);
+	{	/* execSDKVersion 64, _sliceMask 144, minSystemVersionPlatform 212, _minSystemVersion 216, _execMinOSVersion 288 */
+		uint16_t mask; uint32_t minos, sdk;
+		MachInfo(exepath, &mask, &minos, &sdk);
+		b[144] = mask & 0xff; b[145] = mask >> 8;
+		MachVersion(b, 64, sdk);
+		MachVersion(b, 288, minos);
+		if ([info[@"LSMinimumSystemVersion"] isKindOfClass: [NSString class]]) Version(b, 216, info[@"LSMinimumSystemVersion"]);
+		else MachVersion(b, 216, minos);
+		p32(b, 212, 1);
+	}
 	p32(b, 104, S(db, info[@"CFBundleName"])); p32(b, 112, S(db, info[@"CFBundleDisplayName"] ?: info[@"CFBundleName"]));
 	p32(b, 116, LocalizedNames(db, real, @[ @"CFBundleDisplayName", @"CFBundleName" ])); p32(b, 108, LocalizedNames(db, real, @[ @"CFBundleName" ]));	/* localizedDisplayName, localizedShortDisplayName */
 	p32(b, 124, PlistUnit(db, info));
