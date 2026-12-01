@@ -1,5 +1,7 @@
 # Default desktop pictures
 
-`dark-mode.jpg` and `light-mode.jpg` come from the pearOS settings repository (https://github.com/pearOS-archlinux/pearos-settings, `usr/share/extras/wallpapers/Default/`); the author of the default pictures (`def_dark/light.png` in that repository's COPYRIGHT.txt) is Nathan <clockyshipper99@gmail.com>.
+`dark-mode.jpg` and `light-mode.jpg` are the same picture (a utility pole with birds against an evening sky), 2208 x 1380, cut from the 2208 x 2208 original.  A fan made it for pearOS and shared it on the project's Discord server (stated by the project owner, 2026-12-01).  **Still to record: the author's name and the licence terms.**
 
-They are installed where the Mac keeps its own desktop pictures, `/System/Library/Desktop Pictures/`, and the Finder uses the one that fits the appearance (dark or light) when no picture was chosen (preference `DesktopPicture`).
+`COPYRIGHT-pearos-settings.txt` is the note of the pearOS settings repository about the pictures that were used before; it is not about the files here now.
+
+They are installed where the Mac keeps its own desktop pictures, `/System/Library/Desktop Pictures/`, and the Finder uses the one that fits the appearance (dark or light) when no picture was chosen (preference `DesktopPicture`).  The login window shows `dark-mode.jpg`.
