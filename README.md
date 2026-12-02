@@ -11,6 +11,7 @@ Protocols, replies and the store format: `research/docs/LAUNCHSERVICES-WIRE.md` 
 | `store/lsdb.[ch]` | the Launch Services schema: the DB Header (schema 0x01400019, sequence, database UUID) and the 33 tables of 26.7.2 |
 | `lsd/main.m` | `lsd`: `com.apple.lsd.mapdb` (`_LSDReadProtocol`, the 15 methods with the replies of the Mac); writes the database to `<DARWIN_USER_DIR>/0/com.apple.LaunchServices.dv/com.apple.LaunchServices-20971545-v2.csstore` and hands it to clients as an `_CSStore` + `FSNode` like the Mac's lsd |
 | `lsd/apps.m` | registration of an application: the Bundle record (588 bytes), its Alias (CFURL bookmark data), Info.plist and icon property lists (compacted like the Mac's), the bindings (bundle id, names, activity types); the system applications are registered when the database is made |
+| `lsd/types.m` | the uniform types of the system: the Type records (68 bytes) of CoreTypes.bundle (its Info.plist and `Contents/Library/*.bundle`: about 1900 UTIs), their tag bindings (ExtensionBinding, OSTypeBinding, MIMEBinding, NSPasteboardBinding, DeviceModelCode, Bluetooth), UTIBinding for the UTI and `type\|3` for every UTI a type conforms to, as `__UTTypeAddWithDeclarationDictionary` / `__UTTypeAdd` / `__LSBindableActivate` / `__UTUpdateActiveTypeForIdentifier` write them (decompiled from LaunchServices 26.7.2; layout in research LAUNCHSERVICES-WIRE.md 5.14).  Without it `UTType` finds nothing on pearOS: the type of `a.txt` is `dyn.ah62d4rv4ge81k8dy`, `UTTypeConformsTo(public.plain-text, public.text)` is false and the icon recipe draws a blank page |
 | `lsd/commonstrings.m` | the common strings of the property list compaction, read at run time from the LaunchServices image in the process (never stored here) |
 | `test/empty_store.c` | `make -f Makefile.lsd check`: an empty store |
 
@@ -31,6 +32,8 @@ Protocol, page layout, notification codes and the replies of the Mac's daemon it
 | `launchservicesd/compat/lsvd_xpc.h` | the libxpc declarations for the FreeBSD build (the open header tree has no `<xpc/xpc.h>`) |
 | `test/lsvd_check.c` | 29 checks of a daemon (check-in, page read live, record keys, 505/360/510/520/590, listener and its notifications, lists, meta, refusals); passes against the Mac's own daemon and against ours |
 | `test/launchd/com.pearos.t.lsd.plist` | a test job (service `com.pearos.t.lsd`, log to `/tmp/lsvd-test.err` with `LSVD_LOG=1`) |
+
+    `lsd --write FILE` builds the database into FILE and exits (no Mach service is touched: for tests and CI).
 
     make -f Makefile.lsd build/launchservicesd     # macOS
     sh build-bsd.sh OUT                            # FreeBSD: OUT/lsd and OUT/launchservicesd
