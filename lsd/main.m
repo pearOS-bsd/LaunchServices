@@ -74,6 +74,8 @@ static BOOL ReadPrevious(NSString *path, uint8_t uuid[16], uint64_t *seq)
 	NSUInteger npoints = LSDRegisterFrameworkExtensionPoints(db);
 	NSUInteger nexts = LSDRegisterSystemExtensions(db, container);
 	Log(@"%lu extension points, %lu system extensions registered", (unsigned long)npoints, (unsigned long)nexts);
+	NSUInteger ntypes = LSDRegisterSystemTypes(db, container);
+	Log(@"%lu system types registered", (unsigned long)ntypes);
 	NSUInteger napps = LSDSeedApplications(db, container, visited);
 	for (NSString *p in self.registered) if (![visited containsObject: p.stringByStandardizingPath] && LSDRegisterApplication(db, p, container)) napps++;	/* the seeded ones are in already */
 	in.sequence = ls_sequence(db);
@@ -185,13 +187,17 @@ static BOOL ReadPrevious(NSString *path, uint8_t uuid[16], uint64_t *seq)
 }
 @end
 
-int main(void)
+int main(int argc, char **argv)
 {
 	@autoreleasepool {
 		if (!dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", RTLD_NOW)) { fprintf(stderr, "lsd: CoreServices: %s\n", dlerror()); return 1; }
 		LSDReadService *read = [LSDReadService new];
 		read.storePath = StorePath();
 		read.registered = [NSMutableArray array];
+		if (argc == 3 && !strcmp(argv[1], "--write")) {               /* build the database into a file and exit (tests, CI): no Mach service is touched */
+			read.storePath = @(argv[2]);
+			return [read writeDatabase] ? 0 : 1;
+		}
 		if (![read writeDatabase]) fprintf(stderr, "lsd: cannot write the database %s\n", read.storePath.UTF8String);
 		NSXPCListener *mapdb = [[NSXPCListener alloc] initWithMachServiceName: @"com.apple.lsd.mapdb"];
 		mapdb.delegate = read;

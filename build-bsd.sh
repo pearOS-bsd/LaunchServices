@@ -18,7 +18,7 @@ PY
 T="--target=x86_64-apple-macosx14.0 -DXNU_PLATFORM_MacOSX -nostdinc -isystem $RES -isystem $I"
 OBJC="$T -x objective-c -fobjc-runtime=macosx-14.0 -fobjc-arc -Wno-everything -Werror=implicit-function-declaration -Werror=int-conversion -O1 -isystem $OUT/ravyn -isystem $W/sdk/stubs -I$H/compat -include $H/compat/LSCompat.h"
 ERR=0
-for f in main apps commonstrings; do o="$OUT/o/lsd-$f.o"; clang $OBJC -c "$H/lsd/$f.m" -o "$o" 2>"$o.err" || { ERR=1; echo "== lsd/$f"; grep error "$o.err" | head -30; }; done
+for f in main apps commonstrings types; do o="$OUT/o/lsd-$f.o"; clang $OBJC -c "$H/lsd/$f.m" -o "$o" 2>"$o.err" || { ERR=1; echo "== lsd/$f"; grep error "$o.err" | head -30; }; done
 for f in csstore lsdb; do clang $T -std=gnu11 -Wno-everything -O1 -c "$H/store/$f.c" -o "$OUT/o/$f.o" || ERR=1; done
 [ $ERR = 0 ] || { echo "compile errors"; exit 1; }
 for n in Foundation CoreFoundation; do

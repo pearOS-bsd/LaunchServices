@@ -52,7 +52,7 @@ static id CompactPlist(id o)
 	if ([o isKindOfClass: [NSString class]]) return Compact(o);
 	return o;
 }
-static uint32_t PlistUnit(ls_db *db, id obj)
+uint32_t LSDPlistUnit(ls_db *db, id obj)
 {
 	if (!obj) return 0;
 	NSData *d = [NSPropertyListSerialization dataWithPropertyList: CompactPlist(obj) format: (NSPropertyListFormat)200 /* NSPropertyListBinaryFormat_v1_0 of Apple's headers (the open headers of the FreeBSD build have another value) */ options: 0 error: NULL];
@@ -236,7 +236,7 @@ static uint32_t RegisterExtensionPoint(ls_db *db, NSString *ident, NSDictionary 
 		plist = raw ? ls_unit(db, LS_T_PROPERTYLIST, raw.bytes, raw.length) : 0;
 	} else {
 		d[@"EXRequiresLegacyInfrastructure"] = @YES;
-		plist = PlistUnit(db, d);
+		plist = LSDPlistUnit(db, d);
 	}
 	NSDictionary *attrs = [d[@"NSExtension"][@"NSExtensionAttributes"] isKindOfClass: [NSDictionary class]] ? d[@"NSExtension"][@"NSExtensionAttributes"] : nil;
 	NSString *name = [attrs[@"NSExtensionPointName"] isKindOfClass: [NSString class]] ? attrs[@"NSExtensionPointName"] : ident;
@@ -324,7 +324,7 @@ static uint32_t RegisterPlugin(ls_db *db, NSString *path, uint32_t parent, uint3
 	if (uuids.count) p32(b, 96, StringArray(db, uuids));
 	p32(b, 104, S(db, info[@"CFBundleName"])); p32(b, 112, S(db, info[@"CFBundleDisplayName"] ?: info[@"CFBundleName"]));
 	p32(b, 116, LocalizedNames(db, real, @[ @"CFBundleDisplayName", @"CFBundleName" ])); p32(b, 108, LocalizedNames(db, real, @[ @"CFBundleName" ]));	/* localizedDisplayName, localizedShortDisplayName */
-	p32(b, 124, PlistUnit(db, info));
+	p32(b, 124, LSDPlistUnit(db, info));
 	b[136] = system ? 1 : 0;
 	b[146] = system ? 0x31 : 0;                                       /* base flags: apple-internal, secured-system-content, redactable (as the Mac's system plug-ins) */
 	p32(b, 148, flags);
@@ -408,7 +408,7 @@ uint32_t LSDRegisterApplication(ls_db *db, NSString *path, uint32_t container)
 	}
 	p32(b, 104, S(db, info[@"CFBundleName"])); p32(b, 112, S(db, info[@"CFBundleDisplayName"] ?: info[@"CFBundleName"]));
 	p32(b, 116, LocalizedNames(db, real, @[ @"CFBundleDisplayName", @"CFBundleName" ])); p32(b, 108, LocalizedNames(db, real, @[ @"CFBundleName" ]));	/* localizedDisplayName, localizedShortDisplayName */
-	p32(b, 124, PlistUnit(db, info));
+	p32(b, 124, LSDPlistUnit(db, info));
 	b[136] = tmp ? 0xff : ([real hasPrefix: @"/System/"] ? 1 : 0);                      /* containingDirectoryClass */
 	p32(b, 148, CLASS_APPLICATION);
 	p64(b, 152, 2 | (tmp ? FLAG_TMP : 0));
@@ -432,7 +432,7 @@ uint32_t LSDRegisterApplication(ls_db *db, NSString *path, uint32_t container)
 		NSMutableDictionary *prim = [NSMutableDictionary dictionary];
 		if (icon.length) prim[@"CFBundleIconFile"] = icon;
 		if (iname.length) prim[@"CFBundleIconName"] = iname;
-		p32(b, 484, PlistUnit(db, @{ @"CFBundlePrimaryIcon": prim }));          /* NOT the flat form: ISBundleIcon reads CFBundlePrimaryIcon */
+		p32(b, 484, LSDPlistUnit(db, @{ @"CFBundlePrimaryIcon": prim }));          /* NOT the flat form: ISBundleIcon reads CFBundlePrimaryIcon */
 		if (icon.length) {
 			NSString *rel = [@"Contents/Resources" stringByAppendingPathComponent: [icon.pathExtension isEqualToString: @"icns"] ? icon : [icon stringByAppendingPathExtension: @"icns"]];
 			if ([[NSFileManager defaultManager] fileExistsAtPath: [real stringByAppendingPathComponent: rel]]) p32(b, 488, StringArray(db, @[ rel ]));

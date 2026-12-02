@@ -10,3 +10,5 @@ void LSDLoadKeptPluginUUIDs(NSString *store);   /* the UUIDs given to plug-ins o
 void LSDSaveKeptPluginUUIDs(NSString *store);
 NSUInteger LSDRegisterSystemExtensions(ls_db *db, uint32_t container);                       /* /System/Library/ExtensionKit/Extensions, before the applications */
 NSUInteger LSDRegisterFrameworkExtensionPoints(ls_db *db);                                  /* NSExtensionSDK of the frameworks: first of all */
+uint32_t LSDPlistUnit(ls_db *db, id plist);                                               /* a PropertyList unit ('lnch' + compacted binary plist) */
+NSUInteger LSDRegisterSystemTypes(ls_db *db, uint32_t container);                           /* the uniform types of CoreTypes.bundle (Type records, tag and conformance bindings) */
