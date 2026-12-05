@@ -24,6 +24,8 @@ extern mach_port_t xpc_dictionary_copy_mach_send(xpc_object_t, const char *);
 #include <signal.h>
 #include <sys/stat.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 #define SERVER_VERSION		0x10900000ULL	/* the client checks serverversion == its own 0x10900000 */
@@ -777,8 +779,16 @@ static bool matches(struct app *a, xpc_object_t criteria)
 	return ok;
 }
 
+/* a debugging aid: while /var/run/pearos-lsd-log exists every request and reply goes to /var/log/launchservicesd.log (LSVD_LOG=1 does the same on stderr from the start) */
+static void log_aid(void)
+{
+	static bool opened;
+	if (access("/var/run/pearos-lsd-log", F_OK) == 0) { if (!opened) { freopen("/var/log/launchservicesd.log", "a", stderr); setvbuf(stderr, NULL, _IOLBF, 0); opened = true; } gLog = true; }
+	else if (opened) gLog = false;
+}
 static void handle(xpc_connection_t peer, xpc_object_t m)
 {
+	log_aid();
 	xpc_object_t r = xpc_dictionary_create_reply(m);
 	int64_t cmd = xpc_dictionary_get_int64(m, "command");
 	pid_t caller = xpc_connection_get_pid(peer);
@@ -1045,6 +1055,34 @@ static void handle(xpc_connection_t peer, xpc_object_t m)
 	xpc_release(r);
 }
 
+/* The window server tells this daemon which application it made the front one (the Mac: the window server calls _LSSetFrontApplication, command 910, as
+ * _windowserver; pearOS' window server is not a Mach program, so it writes the PSN of the application into a datagram socket that only root can reach).
+ * Datagram: two native-endian u32, PSN high and low (the low half is the ASN low half the application got at its check-in). */
+static void front_socket_start(void)
+{
+	const char *path = getenv("LSVD_FRONT_SOCKET") ? getenv("LSVD_FRONT_SOCKET") : "/var/run/pearos-lsd-front.sock";
+	struct sockaddr_un sa; int fd = socket(AF_UNIX, SOCK_DGRAM, 0);
+
+	if (fd < 0) return;
+	memset(&sa, 0, sizeof sa); sa.sun_family = AF_UNIX; strncpy(sa.sun_path, path, sizeof sa.sun_path - 1);
+	unlink(path);
+	if (bind(fd, (struct sockaddr *)&sa, sizeof sa) != 0) { close(fd); LOG("front socket %s: bind failed", path); return; }
+	chmod(path, 0600);
+	dispatch_source_t src = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, (uintptr_t)fd, 0, gQ);
+	dispatch_source_set_event_handler(src, ^{
+		uint32_t m[2];
+		while (recv(fd, m, sizeof m, MSG_DONTWAIT) == (ssize_t)sizeof m) {
+			if (m[0] != 0) continue;
+			for (struct session *s = gSessions; s; s = s->next) {
+				struct app *a = app_by_asn(s, m[1]);
+				if (a && s->front != a->asn) { LOG("front application from the window server: asn 0x%x", a->asn); set_front(s, a); }
+			}
+		}
+	});
+	dispatch_resume(src);
+	LOG("front socket %s", path);
+}
+
 int main(int argc, char **argv)
 {
 	const char *name = getenv("LSVD_SERVICE_NAME") ? getenv("LSVD_SERVICE_NAME") : "com.apple.coreservices.launchservicesd";
@@ -1063,6 +1101,7 @@ int main(int argc, char **argv)
 		xpc_connection_resume(peer);
 	});
 	xpc_connection_resume(svc);
+	front_socket_start();
 	LOG("serving %s", name);
 	dispatch_main();
 	return 0;
