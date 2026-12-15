@@ -76,6 +76,8 @@ static BOOL ReadPrevious(NSString *path, uint8_t uuid[16], uint64_t *seq)
 	Log(@"%lu extension points, %lu system extensions registered", (unsigned long)npoints, (unsigned long)nexts);
 	NSUInteger ntypes = LSDRegisterSystemTypes(db, container);
 	Log(@"%lu system types registered", (unsigned long)ntypes);
+	LSDResetExecutableNotes();
+	for (NSString *p in self.registered) LSDNoteExecutable(p);
 	NSUInteger napps = LSDSeedApplications(db, container, visited);
 	for (NSString *p in self.registered) if (![visited containsObject: p.stringByStandardizingPath] && LSDRegisterApplication(db, p, container)) napps++;	/* the seeded ones are in already */
 	in.sequence = ls_sequence(db);
