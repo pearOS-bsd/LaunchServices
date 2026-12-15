@@ -71,7 +71,7 @@ static void CollectStrings(id o, NSMutableSet *into)
 {
 	if ([o isKindOfClass: [NSString class]]) [into addObject: o];
 	else if ([o isKindOfClass: [NSArray class]]) for (id v in o) CollectStrings(v, into);
-	else if (Dict(o)) [o enumerateKeysAndObjectsUsingBlock: ^(id k, id v, BOOL *stop) { CollectStrings(k, into); CollectStrings(v, into); }];
+	else if (Dict(o)) for (id k in [(NSDictionary *)o allKeys]) { CollectStrings(k, into); CollectStrings([(NSDictionary *)o objectForKey: k], into); }
 }
 
 static NSArray *Array(id o) { return [o isKindOfClass: [NSArray class]] ? o : @[]; }
