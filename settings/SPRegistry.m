@@ -3,11 +3,33 @@
 
 NSString * const SPExtensionPointSettingsUI = @"com.apple.Settings.extension.ui";
 
-@implementation SPPane
-@end
-
 static NSDictionary *Dict(id o) { return [o isKindOfClass: [NSDictionary class]] ? o : nil; }
 static NSString *Str(id o) { return [o isKindOfClass: [NSString class]] && [o length] ? o : nil; }
+
+BOOL SPHasBattery = NO;
+
+@implementation SPPane
+- (NSArray<NSString *> *)searchTermStrings
+{
+	NSString *file = [self.attributes[@"searchTermsFileName"] isKindOfClass: [NSString class]] ? self.attributes[@"searchTermsFileName"] : nil;
+	if (!file) return @[];
+	NSBundle *b = [NSBundle bundleWithPath: self.path];
+	NSString *p = [b pathForResource: file ofType: @"searchTerms"];
+	NSDictionary *d = p ? [NSDictionary dictionaryWithContentsOfFile: p] : nil;
+	NSMutableArray *out = [NSMutableArray array];
+	for (id key in d) {
+		NSDictionary *e = Dict(d[key]);
+		for (id s in [e[@"localizableStrings"] isKindOfClass: [NSArray class]] ? e[@"localizableStrings"] : @[]) {
+			NSDictionary *t = Dict(s);
+			if (!SPHasBattery && [t[@"portableOnly"] respondsToSelector: @selector(boolValue)] && [t[@"portableOnly"] boolValue]) continue;
+			if (SPHasBattery && [t[@"desktopOnly"] respondsToSelector: @selector(boolValue)] && [t[@"desktopOnly"] boolValue]) continue;
+			for (NSString *k in @[ @"title", @"index" ]) if (Str(t[k])) [out addObject: [Str(t[k]) lowercaseString]];
+		}
+	}
+	return out;
+}
+@end
+
 
 static NSArray<NSString *> *Entries(NSString *dir, NSString *extension)
 {
@@ -37,6 +59,38 @@ static NSString *PaneName(NSString *path, NSDictionary *info)
 	return path.lastPathComponent.stringByDeletingPathExtension;
 }
 
+/* "representations": predicates over preferences ("values_from_preferences": domain + key) and powersource.battery pick
+ * how the pane shows in the sidebar: sidebar-name (a key of the pane's Localizable table) or hidden (not available here).
+ * The first representation whose predicate holds wins.  Read from the real panes (macOS 26.7.3 runner): PowerPreferences
+ * (Battery / Energy), ClassKitSettings (hidden unless the preference is set). */
+static void ApplyRepresentation(SPPane *p)
+{
+	NSArray *reps = [p.attributes[@"representations"] isKindOfClass: [NSArray class]] ? p.attributes[@"representations"] : nil;
+	for (id r in reps) {
+		NSDictionary *rep = Dict(r);
+		NSMutableDictionary *ctx = [NSMutableDictionary dictionaryWithObject: @{ @"battery": @(SPHasBattery) } forKey: @"powersource"];
+		for (id v in [rep[@"values_from_preferences"] isKindOfClass: [NSArray class]] ? rep[@"values_from_preferences"] : @[]) {
+			NSString *domain = Str(Dict(v)[@"domain"]), *key = Str(Dict(v)[@"key"]);
+			if (!domain || !key) continue;
+			CFPropertyListRef val = CFPreferencesCopyAppValue((__bridge CFStringRef)key, (__bridge CFStringRef)domain);
+			if (val) ctx[key] = CFBridgingRelease(val);
+		}
+		BOOL holds = YES;
+		if (Str(rep[@"predicate"])) {
+			@try { holds = [[NSPredicate predicateWithFormat: rep[@"predicate"]] evaluateWithObject: ctx]; }
+			@catch (id e) { holds = NO; }
+		}
+		if (!holds) continue;
+		if ([rep[@"hidden"] respondsToSelector: @selector(boolValue)] && [rep[@"hidden"] boolValue]) p.hidden = YES;
+		NSString *name = Str(rep[@"sidebar-name"]);
+		if (name) {
+			NSString *s = [[NSBundle bundleWithPath: p.path] localizedStringForKey: name value: name table: nil];
+			if (s.length && ![s isEqualToString: name]) p.name = s;
+		}
+		return;
+	}
+}
+
 static SPPane *PaneAtPath(NSString *path)
 {
 	NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile: [path stringByAppendingPathComponent: @"Contents/Info.plist"]];
@@ -51,6 +105,7 @@ static SPPane *PaneAtPath(NSString *path)
 	p.legacyIdentifier = Str(p.attributes[@"legacyBundleIdentifier"]);
 	id allows = p.attributes[@"allowsXAppleSystemPreferencesURLScheme"];
 	p.allowsURLScheme = [allows respondsToSelector: @selector(boolValue)] && [allows boolValue];
+	ApplyRepresentation(p);
 	return p;
 }
 
@@ -76,20 +131,50 @@ static void CollectStrings(id o, NSMutableSet *into)
 
 static NSArray *Array(id o) { return [o isKindOfClass: [NSArray class]] ? o : @[]; }
 
+/* the identifiers a section lists: "content", or "ordered_content" followed by "sortable_content" */
+static NSArray *SectionContent(NSDictionary *s)
+{
+	if (Dict(s)[@"content"]) return Array(s[@"content"]);
+	return [Array(s[@"ordered_content"]) arrayByAddingObjectsFromArray: Array(s[@"sortable_content"])];
+}
+
+static SPPane *ApplicationPane(NSString *root, NSString *identifier)
+{
+	for (NSString *apps in @[ @"/System/Applications", @"/Applications" ])
+		for (NSString *app in Entries([root stringByAppendingString: apps], @"app")) {
+			NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile: [app stringByAppendingPathComponent: @"Contents/Info.plist"]];
+			if (![Str(info[@"CFBundleIdentifier"]) isEqualToString: identifier]) continue;
+			SPPane *p = [SPPane new];
+			p.identifier = identifier; p.path = app; p.isApplication = YES; p.attributes = @{};
+			p.name = PaneName(app, info);
+			return p;
+		}
+	return nil;
+}
+
 NSArray<NSArray<SPPane *> *> *SPSidebarSections(NSArray<SPPane *> *panes, NSString *sidebarPlist)
+{
+	return SPSidebarSectionsInRoot(panes, sidebarPlist, nil);
+}
+
+NSArray<NSArray<SPPane *> *> *SPSidebarSectionsInRoot(NSArray<SPPane *> *panes, NSString *sidebarPlist, NSString *root)
 {
 	NSArray *sections = [NSArray arrayWithContentsOfFile: sidebarPlist];
 	if (!sections) return nil;
 	NSMutableDictionary<NSString *, SPPane *> *byID = [NSMutableDictionary dictionary];
 	NSMutableSet *taken = [NSMutableSet set];
 	for (SPPane *p in panes) { byID[p.identifier] = p; CollectStrings(p.attributes[@"hosted_bundles"], taken); }
-	for (id s in sections) CollectStrings(Array(Dict(s)[@"content"]), taken);
+	for (id s in sections) CollectStrings(SectionContent(Dict(s)), taken);
 	NSMutableArray *out = [NSMutableArray array];
 	for (id s in sections) {
 		NSMutableArray *a = [NSMutableArray array];
-		for (id identifier in Array(Dict(s)[@"content"])) if (Str(identifier) && byID[identifier]) [a addObject: byID[identifier]];
+		for (id identifier in SectionContent(Dict(s))) {
+			if (!Str(identifier)) continue;
+			SPPane *p = byID[identifier] ?: (root ? ApplicationPane(root, identifier) : nil);
+			if (p && !p.hidden) [a addObject: p];
+		}
 		if ([Dict(s)[@"catch_all"] respondsToSelector: @selector(boolValue)] && [Dict(s)[@"catch_all"] boolValue])
-			for (SPPane *p in panes) if (![taken containsObject: p.identifier]) [a addObject: p];
+			for (SPPane *p in panes) if (![taken containsObject: p.identifier] && !p.hidden) [a addObject: p];
 		if (a.count) [out addObject: a];
 	}
 	return out;
@@ -108,4 +193,12 @@ SPPane *SPPaneForURL(NSArray<SPPane *> *panes, NSString *url, NSString **anchor)
 	if (!hit) for (SPPane *p in panes) if ([p.legacyIdentifier isEqualToString: identifier]) { hit = p; break; }
 	if (hit && anchor && q.length && NSMaxRange(q) < rest.length) *anchor = [rest substringFromIndex: NSMaxRange(q)];
 	return hit;
+}
+
+BOOL SPPaneMatches(SPPane *pane, NSString *text)
+{
+	if (!text.length || [pane.name rangeOfString: text options: NSCaseInsensitiveSearch].length) return YES;
+	NSString *t = text.lowercaseString;
+	for (NSString *s in [pane searchTermStrings]) if ([s rangeOfString: t].length) return YES;
+	return NO;
 }
