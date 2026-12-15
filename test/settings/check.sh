@@ -36,3 +36,18 @@ same "$("$BIN" -r "$R" resolve 'x-apple.systempreferences:test.preference.look')
 if "$BIN" -r "$R" resolve 'x-apple.systempreferences:test.widget' >/dev/null; then echo "FAIL a widget resolved"; exit 1; fi
 if "$BIN" -r "$R" resolve 'https://test.Look-Settings.extension' >/dev/null; then echo "FAIL another scheme resolved"; exit 1; fi
 echo "ok refusals"
+
+mk "$E/Gen.appex" test.General General com.apple.Settings.extension.ui '<key>hosted_bundles</key><array><string>test.Sub</string></array>'
+mk "$E/Sub.appex" test.Sub Hosted com.apple.Settings.extension.ui ''
+S="$R/System/Applications/System Settings.app/Contents/Resources"
+mkdir -p "$S"
+cat > "$S/Sidebar.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><array>
+<dict><key>content</key><array><string>test.General</string><string>test.absent</string></array></dict>
+<dict><key>content</key><array><string>test.absent</string></array></dict>
+<dict><key>catch_all</key><true/></dict>
+<dict><key>content</key><array><string>test.Look-Settings.extension</string></array></dict>
+</array></plist>
+EOF
+same "$("$BIN" -r "$R" sidebar | tr '\n' '|')" "General||Own||Look|" "sidebar order, catch-all, hosted and absent panes"

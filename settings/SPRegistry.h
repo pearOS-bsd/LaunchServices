@@ -21,6 +21,12 @@ NSArray<NSString *> *SPExtensionDirectories(NSString *root);
 /* The panes found in these directories, sorted by identifier; the first of two with one identifier wins. */
 NSArray<SPPane *> *SPPanesInDirectories(NSArray<NSString *> *dirs);
 
+/* The sidebar as Sidebar.plist of System Settings.app orders it: an array of sections, each an array
+ * of panes.  A section lists identifiers under "content"; the one with "catch_all" takes every pane
+ * that no section lists and no pane hosts (attribute hosted_bundles).  Identifiers without an installed
+ * pane are left out, and so are empty sections.  nil if the file cannot be read. */
+NSArray<NSArray<SPPane *> *> *SPSidebarSections(NSArray<SPPane *> *panes, NSString *sidebarPlist);
+
 /* x-apple.systempreferences:<identifier or legacy identifier>[?<anchor>] to a pane; nil if it is not
  * such a URL or no pane answers.  *anchor is nil when the URL has none. */
 SPPane *SPPaneForURL(NSArray<SPPane *> *panes, NSString *url, NSString **anchor);

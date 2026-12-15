@@ -61,6 +61,16 @@ jobs:
           echo "ours $(wc -l < ours.ids), pkd $(wc -l < pkd.ids)"
           diff ours.ids pkd.ids || true
           test -s ours.ids
+      - name: the sidebar built from the runner's own files
+        run: build/settingspanes sidebar
+      - name: what two of the runner's panes declare
+        continue-on-error: true
+        run: |
+          for p in $(build/settingspanes ids | grep -E 'GeneralSettings|Appearance-Settings'); do
+            for i in /System/Library/ExtensionKit/Extensions/*.appex/Contents/Info.plist "/System/Applications/System Settings.app/Contents/PlugIns/"*.appex/Contents/Info.plist; do
+              [ "$(plutil -extract CFBundleIdentifier raw "$i" 2>/dev/null)" = "$p" ] && { echo "== $p"; plutil -p "$i" | sed -n '/EXAppExtensionAttributes/,$p' | head -60; }
+            done
+          done
       - name: what the runner's System Settings app declares about its sidebar (names only)
         continue-on-error: true
         run: |

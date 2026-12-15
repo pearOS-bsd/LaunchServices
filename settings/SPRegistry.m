@@ -67,6 +67,34 @@ NSArray<SPPane *> *SPPanesInDirectories(NSArray<NSString *> *dirs)
 	return a;
 }
 
+static void CollectStrings(id o, NSMutableSet *into)
+{
+	if ([o isKindOfClass: [NSString class]]) [into addObject: o];
+	else if ([o isKindOfClass: [NSArray class]]) for (id v in o) CollectStrings(v, into);
+	else if (Dict(o)) [o enumerateKeysAndObjectsUsingBlock: ^(id k, id v, BOOL *stop) { CollectStrings(k, into); CollectStrings(v, into); }];
+}
+
+static NSArray *Array(id o) { return [o isKindOfClass: [NSArray class]] ? o : @[]; }
+
+NSArray<NSArray<SPPane *> *> *SPSidebarSections(NSArray<SPPane *> *panes, NSString *sidebarPlist)
+{
+	NSArray *sections = [NSArray arrayWithContentsOfFile: sidebarPlist];
+	if (!sections) return nil;
+	NSMutableDictionary<NSString *, SPPane *> *byID = [NSMutableDictionary dictionary];
+	NSMutableSet *taken = [NSMutableSet set];
+	for (SPPane *p in panes) { byID[p.identifier] = p; CollectStrings(p.attributes[@"hosted_bundles"], taken); }
+	for (id s in sections) CollectStrings(Array(Dict(s)[@"content"]), taken);
+	NSMutableArray *out = [NSMutableArray array];
+	for (id s in sections) {
+		NSMutableArray *a = [NSMutableArray array];
+		for (id identifier in Array(Dict(s)[@"content"])) if (Str(identifier) && byID[identifier]) [a addObject: byID[identifier]];
+		if ([Dict(s)[@"catch_all"] respondsToSelector: @selector(boolValue)] && [Dict(s)[@"catch_all"] boolValue])
+			for (SPPane *p in panes) if (![taken containsObject: p.identifier]) [a addObject: p];
+		if (a.count) [out addObject: a];
+	}
+	return out;
+}
+
 SPPane *SPPaneForURL(NSArray<SPPane *> *panes, NSString *url, NSString **anchor)
 {
 	NSString *scheme = @"x-apple.systempreferences:";
