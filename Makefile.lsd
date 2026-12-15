@@ -2,8 +2,8 @@
 # make -f Makefile.lsd build/launchservicesd   launchservicesd for macOS (clang + the host's libxpc / CoreFoundation)
 # make -f Makefile.lsd check    the store tests (any POSIX host)
 OBJC = clang -fobjc-arc -Wall -O1
-build/lsd: lsd/main.m lsd/apps.m lsd/commonstrings.m store/csstore.c store/lsdb.c store/csstore.h store/lsdb.h
-	mkdir -p build && $(OBJC) -o $@ lsd/main.m lsd/apps.m lsd/commonstrings.m store/csstore.c store/lsdb.c -framework Foundation
+build/lsd: lsd/main.m lsd/apps.m lsd/commonstrings.m lsd/types.m store/csstore.c store/lsdb.c store/csstore.h store/lsdb.h
+	mkdir -p build && $(OBJC) -o $@ lsd/main.m lsd/apps.m lsd/commonstrings.m lsd/types.m store/csstore.c store/lsdb.c -framework Foundation
 build/launchservicesd: launchservicesd/launchservicesd.c
 	mkdir -p build && clang -Wall -Wextra -Wno-unused-parameter -O1 -o $@ launchservicesd/launchservicesd.c -framework CoreFoundation
 check:
