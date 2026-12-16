@@ -30,5 +30,9 @@ file "$OUT/lsd" | cut -c1-110
 clang $T -std=gnu11 -fblocks -Wno-everything -Werror=implicit-function-declaration -Werror=int-conversion -O1 -c "$H/launchservicesd/launchservicesd.c" -o "$OUT/o/launchservicesd.o"
 $LD $L -framework CoreFoundation -o "$OUT/launchservicesd" "$OUT/o/launchservicesd.o"
 file "$OUT/launchservicesd" | cut -c1-110
+# settingspanes: the pane registry of System Settings (settings/)
+for f in SPRegistry settingspanes; do clang $OBJC -c "$H/settings/$f.m" -o "$OUT/o/$f.o"; done
+$LD $L -framework Foundation -framework CoreFoundation -o "$OUT/settingspanes" "$OUT/o/SPRegistry.o" "$OUT/o/settingspanes.o"
+file "$OUT/settingspanes" | cut -c1-110
 # tests (WITH_TESTS=1): test/lsquery.m
 if [ -n "$WITH_TESTS" ]; then clang $OBJC -c "$H/test/lsquery.m" -o "$OUT/o/lsquery.o" && $LD $L -framework Foundation -framework CoreFoundation -o "$OUT/lsquery" "$OUT/o/lsquery.o"; fi

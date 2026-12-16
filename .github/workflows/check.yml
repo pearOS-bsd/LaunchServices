@@ -46,3 +46,34 @@ jobs:
           install_name_tool -id /tmp/lsss-ours-test.dylib out/ours-test.dylib && codesign -f -s - out/ours-test.dylib
           clang++ -arch x86_64 -std=gnu++20 -fobjc-arc test/lsss_check.mm -framework Foundation -framework AppKit -framework CoreServices -framework Security -o out/lsss_check
           arch -x86_64 out/lsss_check /usr/lib/libLaunchServicesSupport.dylib $PWD/out/ours-test.dylib
+  settings-panes:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: build and test with made-up extensions
+        run: make -f Makefile.lsd check-settings
+      - name: the runner's own panes (a real macOS; the list is compared with pkd's)
+        run: |
+          build/settingspanes list | tee ours.tsv
+          sw_vers -productVersion
+          cut -f2 ours.tsv | sort > ours.ids
+          pluginkit -m -p com.apple.Settings.extension.ui 2>/dev/null | sed -E 's/^[^A-Za-z]*//; s/\(.*//' | sort -u > pkd.ids || true
+          echo "ours $(wc -l < ours.ids), pkd $(wc -l < pkd.ids)"
+          diff ours.ids pkd.ids || true
+          test -s ours.ids
+      - name: the sidebar built from the runner's own files
+        run: build/settingspanes sidebar
+      - name: what two of the runner's panes declare
+        continue-on-error: true
+        run: |
+          for p in $(build/settingspanes ids | grep -E 'GeneralSettings|Appearance-Settings'); do
+            for i in /System/Library/ExtensionKit/Extensions/*.appex/Contents/Info.plist "/System/Applications/System Settings.app/Contents/PlugIns/"*.appex/Contents/Info.plist; do
+              [ "$(plutil -extract CFBundleIdentifier raw "$i" 2>/dev/null)" = "$p" ] && { echo "== $p"; plutil -p "$i" | sed -n '/EXAppExtensionAttributes/,$p' | head -60; }
+            done
+          done
+      - name: what the runner's System Settings app declares about its sidebar (names only)
+        continue-on-error: true
+        run: |
+          R="/System/Applications/System Settings.app/Contents/Resources"
+          ls "$R" | grep -v lproj
+          for f in "$R"/*.plist; do echo "== $f"; plutil -p "$f" | head -150; done
