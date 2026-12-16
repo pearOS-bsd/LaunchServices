@@ -12,3 +12,5 @@ NSUInteger LSDRegisterSystemExtensions(ls_db *db, uint32_t container);          
 NSUInteger LSDRegisterFrameworkExtensionPoints(ls_db *db);                                  /* NSExtensionSDK of the frameworks: first of all */
 uint32_t LSDPlistUnit(ls_db *db, id plist);                                               /* a PropertyList unit ('lnch' + compacted binary plist) */
 NSUInteger LSDRegisterSystemTypes(ls_db *db, uint32_t container);                           /* the uniform types of CoreTypes.bundle (Type records, tag and conformance bindings) */
+void LSDResetExecutableNotes(void);          /* identifiers that have a bundle with an executable: forget (start of a database build) */
+void LSDNoteExecutable(NSString *path);      /* note the identifier of this application bundle if it can run (call for the registered paths before seeding) */

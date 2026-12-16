@@ -375,6 +375,36 @@ NSUInteger LSDRegisterSystemExtensions(ls_db *db, uint32_t container)
 	return n;
 }
 
+/*
+ * A bundle whose executable is not there, and another bundle with the same identifier that has one.  The Mac's registration (_LSCreateRegistrationDataForDirectoryNode,
+ * LaunchServices 26.7.2: "Failed to register bundle %@ because no satisfactory executable could be found.") does not register a bundle without an executable (a placeholder
+ * is the exception), and a launch of one answers kLSNoExecutableErr (-10827, "LAUNCH: Returning kLSNoExecutableErr because app node failed to register").  On pearOS the
+ * system volume holds only the resources of some of the Mac's applications (Info.plist, icons: macdeps/app-resources.sh) next to ours of the same identifier (Preview in
+ * /Applications): looking the identifier up must find the bundle that can run.  A bundle without an executable and without such a twin is still registered (the Dock
+ * needs its icon record; opening it answers -10827 as on the Mac).
+ */
+static NSMutableSet<NSString *> *gIdsWithExecutable;
+
+static BOOL BundleHasExecutable(NSString *real, NSDictionary *info)
+{
+	NSString *exe = info[@"CFBundleExecutable"];
+	struct stat s;
+	if (![exe isKindOfClass: [NSString class]] || !exe.length) return NO;
+	return stat([real stringByAppendingPathComponent: [@"Contents/MacOS" stringByAppendingPathComponent: exe]].fileSystemRepresentation, &s) == 0 && S_ISREG(s.st_mode) && (s.st_mode & 0111);
+}
+
+void LSDResetExecutableNotes(void) { [gIdsWithExecutable removeAllObjects]; }
+
+void LSDNoteExecutable(NSString *path)
+{
+	NSString *real = [path stringByResolvingSymlinksInPath];
+	NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile: [real stringByAppendingPathComponent: @"Contents/Info.plist"]];
+	NSString *bid = info[@"CFBundleIdentifier"];
+	if (![bid isKindOfClass: [NSString class]] || !bid.length || !BundleHasExecutable(real, info)) return;
+	if (!gIdsWithExecutable) gIdsWithExecutable = [NSMutableSet set];
+	[gIdsWithExecutable addObject: bid.lowercaseString];
+}
+
 uint32_t LSDRegisterApplication(ls_db *db, NSString *path, uint32_t container)
 {
 	NSString *real = [path stringByResolvingSymlinksInPath];
@@ -382,6 +412,10 @@ uint32_t LSDRegisterApplication(ls_db *db, NSString *path, uint32_t container)
 	NSString *bid = info[@"CFBundleIdentifier"], *exe = info[@"CFBundleExecutable"] ?: @"";
 	struct stat st, est;
 	if (!bid.length || stat(real.fileSystemRepresentation, &st) != 0) return 0;
+	if (!BundleHasExecutable(real, info) && [gIdsWithExecutable containsObject: bid.lowercaseString]) {
+		if (getenv("LSD_LOG")) fprintf(stderr, "lsd: skipped %s (%s): no executable, another bundle with that identifier has one\n", real.UTF8String, bid.UTF8String);
+		return 0;
+	}
 	NSString *exepath = [real stringByAppendingPathComponent: [@"Contents/MacOS" stringByAppendingPathComponent: exe]];
 	if (stat(exepath.fileSystemRepresentation, &est) != 0) est = st;
 	BOOL tmp = [real hasPrefix: @"/private/tmp"] || [real hasPrefix: @"/private/var/tmp"] || [real hasPrefix: @"/private/var/folders"] || [real hasPrefix: @"/tmp/"];
@@ -486,6 +520,7 @@ static NSArray<NSString *> *SeedRoots(void)
 		@"/System/Applications", @"/System/Cryptexes/App/System/Applications", @"/System/Cryptexes/App/System/Library/CoreServices" ]];
 	if (home.length) [r addObjectsFromArray: @[ [home stringByAppendingPathComponent: @"Applications"],	/* user: no developer applications, no Services */
 		[home stringByAppendingPathComponent: @"Library/ScriptingAdditions"], [home stringByAppendingPathComponent: @"Library/Input Methods"] ]];
+	if (getenv("LSD_SEED_ROOTS")) r = [NSMutableArray arrayWithArray: [@(getenv("LSD_SEED_ROOTS")) componentsSeparatedByString: @":"]];	/* tests: other roots than the system's */
 	NSMutableArray *out = [NSMutableArray array];
 	for (NSString *p in r) { NSString *s = p.stringByStandardizingPath; BOOL dir = NO;
 		if ([[NSFileManager defaultManager] fileExistsAtPath: s isDirectory: &dir] && dir && ![out containsObject: s]) [out addObject: s]; }
@@ -501,7 +536,10 @@ static NSUInteger ScanPath(ls_db *db, NSString *path, uint32_t container, NSMuta
 	if (depth > 0 && [a[NSFileType] isEqual: NSFileTypeSymbolicLink]) return 0;
 	if (![a[NSFileType] isEqual: NSFileTypeDirectory]) return 0;
 	NSString *ext = path.pathExtension;
-	if ([ext isEqualToString: @"app"]) return LSDRegisterApplication(db, path, container) ? 1 : 0;
+	if ([ext isEqualToString: @"app"]) {
+		if (!db) { LSDNoteExecutable(path); return 0; }					/* collecting pass */
+		return LSDRegisterApplication(db, path, container) ? 1 : 0;
+	}
 	if (depth > 0 && ext.length) return 0;			/* a package (a bundle that is not an application: not yet in our database) */
 	NSUInteger n = 0;
 	for (NSString *name in [[fm contentsOfDirectoryAtPath: path error: NULL] sortedArrayUsingSelector: @selector(compare:)])
@@ -512,6 +550,8 @@ static NSUInteger ScanPath(ls_db *db, NSString *path, uint32_t container, NSMuta
 NSUInteger LSDSeedApplications(ls_db *db, uint32_t container, NSMutableSet *visited)
 {
 	NSUInteger n = 0;
+	NSMutableSet *seen = [NSMutableSet set];
+	for (NSString *root in SeedRoots()) ScanPath(NULL, root, container, seen, 0);			/* first pass: which identifiers have a bundle that can run */
 	for (NSString *root in SeedRoots()) n += ScanPath(db, root, container, visited, 0);
 	return n;
 }
