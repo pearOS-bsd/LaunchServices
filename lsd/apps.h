@@ -14,3 +14,7 @@ uint32_t LSDPlistUnit(ls_db *db, id plist);                                     
 NSUInteger LSDRegisterSystemTypes(ls_db *db, uint32_t container);                           /* the uniform types of CoreTypes.bundle (Type records, tag and conformance bindings) */
 void LSDResetExecutableNotes(void);          /* identifiers that have a bundle with an executable: forget (start of a database build) */
 void LSDNoteExecutable(NSString *path);      /* note the identifier of this application bundle if it can run (call for the registered paths before seeding) */
+uint32_t LSDBindingList(ls_db *db, NSArray<NSString *> *classes, NSArray<NSArray<NSString *> *> *values, NSArray<NSNumber *> *folds);   /* types.m */
+uint32_t LSDNextKey(void);                                                                  /* the key every Claim / Type record takes (types.m) */
+uint32_t LSDRegisterBundleTypes(ls_db *db, uint32_t bundle, NSString *real, NSDictionary *info);   /* Type records of the UT*TypeDeclarations of an application: the Bundle.types array */
+uint32_t LSDRegisterClaims(ls_db *db, uint32_t bundle, NSString *real, NSDictionary *info);        /* Claim records of CFBundleDocumentTypes / CFBundleURLTypes: the Bundle.claims array (claims.m) */

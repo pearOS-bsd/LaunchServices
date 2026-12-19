@@ -28,7 +28,7 @@ static NSArray<NSString *> *Strings(id v)
 }
 
 /* BindingList = u32 n, then n x { u32 class (string id of the class name), u32 count, count x u32 value (string ids) } */
-static uint32_t BindingList(ls_db *db, NSArray<NSString *> *classes, NSArray<NSArray<NSString *> *> *values, NSArray<NSNumber *> *folds)
+uint32_t LSDBindingList(ls_db *db, NSArray<NSString *> *classes, NSArray<NSArray<NSString *> *> *values, NSArray<NSNumber *> *folds)
 {
 	NSMutableData *d = [NSMutableData dataWithLength: 4]; uint32_t n = 0;
 	for (NSUInteger i = 0; i < classes.count; i++) {
@@ -59,8 +59,10 @@ static uint32_t Description(ls_db *db, NSString *desc, NSDictionary *loctable)
 }
 
 static uint32_t gKey;
+uint32_t LSDNextKey(void) { return ++gKey; }          /* the key counter claims, types and services share (CSBindableKeyMapNextKey) */
+static NSMutableSet<NSString *> *gDeclared;          /* UTIs that have a Type record in this database */
 
-static uint32_t AddType(ls_db *db, NSDictionary *d, uint32_t bundle, NSDictionary *loctable)
+static uint32_t AddType(ls_db *db, NSDictionary *d, uint32_t bundle, NSDictionary *loctable, uint32_t flags)
 {
 	NSString *uti = d[@"UTTypeIdentifier"];
 	if (![uti isKindOfClass: [NSString class]] || !uti.length) return 0;
@@ -68,12 +70,12 @@ static uint32_t AddType(ls_db *db, NSDictionary *d, uint32_t bundle, NSDictionar
 	NSMutableArray *cls = [NSMutableArray array], *vals = [NSMutableArray array], *folds = [NSMutableArray array];
 	NSDictionary *tags = [d[@"UTTypeTagSpecification"] isKindOfClass: [NSDictionary class]] ? d[@"UTTypeTagSpecification"] : nil;
 	for (size_t i = 0; i < sizeof kTags / sizeof kTags[0]; i++) { [cls addObject: kTags[i].tag]; [vals addObject: Strings(tags[kTags[i].tag])]; [folds addObject: @(kTags[i].fold)]; }
-	uint32_t tagList = BindingList(db, cls, vals, folds);
+	uint32_t tagList = LSDBindingList(db, cls, vals, folds);
 	NSArray<NSString *> *parents = Strings(d[@"UTTypeConformsTo"]);
-	uint32_t confList = BindingList(db, @[ @"com.apple.uniform-type-identifier" ], @[ parents ], @[ @YES ]);
+	uint32_t confList = LSDBindingList(db, @[ @"com.apple.uniform-type-identifier" ], @[ parents ], @[ @YES ]);
 	uint8_t r[68] = { 0 };
-	p32(r, 0, ++gKey); p32(r, 4, 1);
-	p32(r, 8, 1);                                            /* active */
+	p32(r, 0, LSDNextKey()); p32(r, 4, 1);
+	p32(r, 8, flags);                                        /* bit 0 active, 0x10 exported (the Mac: 0x11 for an exported type of an application, 0x01 imported) */
 	p32(r, 12, S(db, low));
 	p32(r, 20, bundle);
 	p32(r, 24, Description(db, [d[@"UTTypeDescription"] isKindOfClass: [NSString class]] ? d[@"UTTypeDescription"] : nil, loctable));
@@ -91,6 +93,7 @@ static uint32_t AddType(ls_db *db, NSDictionary *d, uint32_t bundle, NSDictionar
 NSUInteger LSDRegisterSystemTypes(ls_db *db, uint32_t container)
 {
 	NSString *root = @"/System/Library/CoreServices/CoreTypes.bundle";
+	[gDeclared removeAllObjects];                                  /* a new database */
 	uint32_t bundle = LSDRegisterApplication(db, root, container);
 	if (!bundle) return 0;
 	NSMutableArray<NSString *> *plists = [NSMutableArray arrayWithObject: [root stringByAppendingPathComponent: @"Contents/Info.plist"]];
@@ -104,12 +107,36 @@ NSUInteger LSDRegisterSystemTypes(ls_db *db, uint32_t container)
 		for (NSString *key in @[ @"UTExportedTypeDeclarations", @"UTImportedTypeDeclarations" ]) for (NSDictionary *d in info[key]) {
 			if (![d isKindOfClass: [NSDictionary class]]) continue;
 			NSString *uti = d[@"UTTypeIdentifier"]; if (![uti isKindOfClass: [NSString class]] || [seen containsObject: uti.lowercaseString]) continue;
-			uint32_t u = AddType(db, d, bundle, loc);
-			if (u) { [seen addObject: uti.lowercaseString]; [units addObject: @(u)]; }
+			uint32_t u = AddType(db, d, bundle, loc, 1);
+			if (u) { [seen addObject: uti.lowercaseString]; [units addObject: @(u)]; if (!gDeclared) gDeclared = [NSMutableSet set]; [gDeclared addObject: uti.lowercaseString]; }
 		}
 	}
 	uint32_t ids[units.count + 1]; for (NSUInteger i = 0; i < units.count; i++) ids[i] = units[i].unsignedIntValue;
 	size_t len = 0; uint8_t *rec = ls_unit_payload(db, LS_T_BUNDLE, bundle, &len);
 	if (rec && len >= 508) p32(rec, 504, ls_array(db, ids, units.count));                        /* Bundle.types */
 	return units.count;
+}
+
+/* The type declarations of an application (UTExportedTypeDeclarations, UTImportedTypeDeclarations of its Info.plist): Type records like the Mac's lsd writes them for
+ * ~/lsq/ClaimProbe2.app (flags 0x11 exported / 0x01 imported, w5 the declaring Bundle); a UTI that has a Type record already (the system's) is not declared again.
+ * Returns the Bundle.types array unit (0 when there is none). */
+uint32_t LSDRegisterBundleTypes(ls_db *db, uint32_t bundle, NSString *real, NSDictionary *info)
+{
+	NSMutableArray<NSNumber *> *units = [NSMutableArray array];
+	NSDictionary *loc = nil;
+	for (NSString *key in @[ @"UTExportedTypeDeclarations", @"UTImportedTypeDeclarations" ]) {
+		id list = info[key]; if (![list isKindOfClass: [NSArray class]]) continue;
+		for (NSDictionary *d in list) {
+			if (![d isKindOfClass: [NSDictionary class]]) continue;
+			NSString *uti = d[@"UTTypeIdentifier"]; if (![uti isKindOfClass: [NSString class]] || !uti.length) continue;
+			if (!gDeclared) gDeclared = [NSMutableSet set];
+			if ([gDeclared containsObject: uti.lowercaseString]) continue;
+			if (!loc) loc = [NSDictionary dictionaryWithContentsOfFile: [real stringByAppendingPathComponent: @"Contents/Resources/InfoPlist.loctable"]] ?: @{};
+			uint32_t u = AddType(db, d, bundle, loc, [key hasPrefix: @"UTExported"] ? 0x11 : 0x01);
+			if (u) { [gDeclared addObject: uti.lowercaseString]; [units addObject: @(u)]; }
+		}
+	}
+	if (!units.count) return 0;
+	uint32_t ids[units.count]; for (NSUInteger i = 0; i < units.count; i++) ids[i] = units[i].unsignedIntValue;
+	return ls_array(db, ids, units.count);
 }

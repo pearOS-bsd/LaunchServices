@@ -1,6 +1,6 @@
 /* Registration of an application in the Launch Services database: the Bundle record (588 bytes), its Alias (CFURL bookmark data), its strings, property lists and
  * bindings, shaped like what the Mac's lsd writes.  Layout and evidence: research/docs/LAUNCHSERVICES-WIRE.md 5.6, 5.10-5.13 (and tools/launchservices/lsapp.py,
- * the research writer this follows field by field).  Claims, types and services are not written yet.  Plug-ins: research 13.  Our own code (BSD-2-Clause). */
+ * the research writer this follows field by field).  Claims (claims.m) and the types of application bundles are written; services are not written yet.  Plug-ins: research 13.  Our own code (BSD-2-Clause). */
 #import <Foundation/Foundation.h>
 #import <sys/stat.h>
 #import <mach-o/loader.h>
@@ -483,6 +483,12 @@ uint32_t LSDRegisterApplication(ls_db *db, NSString *path, uint32_t container)
 	ls_bind(db, LS_T_BUNDLENAMEBINDING, S(db, real.lastPathComponent.lowercaseString), unit);
 	if ([info[@"CFBundleName"] length]) ls_bind(db, LS_T_BUNDLENAMEBINDING, S(db, info[@"CFBundleName"]), unit);
 	for (NSString *a in acts) ls_bind(db, LS_T_ACTIVITYTYPEBINDING, S(db, a), unit);
+	if (![real hasSuffix: @"/CoreTypes.bundle"]) {                                      /* CoreTypes' own types are written by LSDRegisterSystemTypes */
+		uint32_t types = LSDRegisterBundleTypes(db, unit, real, info);                 /* before the claims: a claim may name a type the bundle declares */
+		uint32_t claims = LSDRegisterClaims(db, unit, real, info);
+		size_t len = 0; uint8_t *rec = ls_unit_payload(db, LS_T_BUNDLE, unit, &len);
+		if (rec && len >= 524) { if (claims) p32(rec, 500, claims); if (types) p32(rec, 504, types); }	/* Bundle.claims, Bundle.types */
+	}
 	uint32_t plugs = RegisterPluginsOf(db, real, unit, container, 0);
 	if (plugs) { size_t len = 0; uint8_t *rec = ls_unit_payload(db, LS_T_BUNDLE, unit, &len); if (rec && len >= 524) p32(rec, 520, plugs); }	/* Bundle.plugins */
 	ls_set_sequence(db, seq);
