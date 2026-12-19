@@ -100,6 +100,7 @@ uint32_t LSDRegisterClaims(ls_db *db, uint32_t bundle, NSString *real, NSDiction
 		if (!n) continue;
 		if ([d[@"LSTypeIsPackage"] boolValue]) flags |= 0x8;
 		if ([d[@"NSDocumentClass"] isKindOfClass: [NSString class]]) flags |= 0x200;
+		if ([d[@"LSIsAppleDefaultForType"] boolValue]) flags |= 0x1;            /* TextEdit's "Plain Text Document" in the Mac's store: 0x225 = apple-default | apple-internal | doc-type | resolves-icloud-conflicts */
 		NSString *icon = [d[@"CFBundleTypeIconFile"] isKindOfClass: [NSString class]] ? d[@"CFBundleTypeIconFile"] : nil;
 		NSString *name = [d[@"CFBundleTypeName"] isKindOfClass: [NSString class]] ? d[@"CFBundleTypeName"] : nil;
 		uint32_t u = AddClaim(db, bundle, name, Role(d[@"CFBundleTypeRole"]), Rank(d[@"LSHandlerRank"]), flags, icon, kinds, vals, n);
