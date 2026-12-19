@@ -34,5 +34,7 @@ file "$OUT/launchservicesd" | cut -c1-110
 for f in SPRegistry settingspanes; do clang $OBJC -c "$H/settings/$f.m" -o "$OUT/o/$f.o"; done
 $LD $L -framework Foundation -framework CoreFoundation -o "$OUT/settingspanes" "$OUT/o/SPRegistry.o" "$OUT/o/settingspanes.o"
 file "$OUT/settingspanes" | cut -c1-110
+# open: the command line client of Launch Services (opentool/open.c; installed as /usr/bin/open)
+DARWINATOR="$P/darwinator" sh "$H/opentool/build-bsd.sh" "$OUT/opentool" && cp "$OUT/opentool/open" "$OUT/open" || echo "NOTE: open did not build"
 # tests (WITH_TESTS=1): test/lsquery.m
 if [ -n "$WITH_TESTS" ]; then clang $OBJC -c "$H/test/lsquery.m" -o "$OUT/o/lsquery.o" && $LD $L -framework Foundation -framework CoreFoundation -o "$OUT/lsquery" "$OUT/o/lsquery.o"; fi
