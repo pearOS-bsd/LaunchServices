@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <signal.h>
 extern size_t xpc_shmem_map(xpc_object_t, void **region);
 
 static xpc_connection_t c, lis;
@@ -154,6 +155,23 @@ int main(void)
 	CHECK(getuid() == 0 || (!ok(r) && xpc_dictionary_get_int64(r, "errno") == -54), "910 from a plain user: errno -54");
 	r = send(req(600));
 	CHECK(ok(r) && xpc_dictionary_get_int64(r, "error") == -600, "600 without pid: error -600, success true");
+	{	/* 600 for a launched process that has not checked in (probed on macOS 26.7.2 with a child process): the record is made from the client's info and the ASN of 120 */
+		pid_t ch = fork();
+		if (ch == 0) { sleep(20); _exit(0); }
+		usleep(100000);
+		r = send(req(120)); uint64_t lasn = xpc_dictionary_get_uint64(r, "asn");
+		m = req(600); xpc_dictionary_set_uint64(m, "pid", (uint64_t)ch); xpc_dictionary_set_uint64(m, "asn", lasn);
+		xpc_object_t li = xpc_dictionary_create(NULL, NULL, 0); xpc_dictionary_set_string(li, "CFBundleIdentifier", "test.child"); xpc_dictionary_set_string(li, "ApplicationType", "Foreground");
+		xpc_dictionary_set_value(m, "info", li);
+		r = send(m);
+		xpc_object_t res = xpc_dictionary_get_value(r, "result");
+		CHECK(ok(r) && xpc_dictionary_get_int64(r, "error") == 0 && res && xpc_dictionary_get_int64(res, "pid") == ch && !xpc_dictionary_get_value(res, "LSApplicationHasRegistered"), "600 with a uint64 pid: success, result = the record, not registered yet");
+		m = req(360); xpc_dictionary_set_uint64(m, "asn", lasn); r = send(m);
+		CHECK(ok(r), "360 by the ASN of 120 answers after the 600");
+		m = req(360); xpc_dictionary_set_uint64(m, "asn", 0x100000000ull | (uint64_t)ch); r = send(m);
+		CHECK(ok(r), "360 by the pid ASN answers after the 600");
+		kill(ch, SIGKILL);
+	}
 	r = send(req(597));
 	CHECK(!ok(r) && xpc_dictionary_get_bool(r, "resendfullinfo"), "597: resendfullinfo");
 	int64_t falses[] = { 595, 1010, 12345 };

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key><string>test.claimprobe</string>
+	<key>CFBundleName</key><string>ClaimProbe</string>
+	<key>CFBundleExecutable</key><string>ClaimProbe</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleVersion</key><string>1</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key><string>Probe Text</string>
+			<key>CFBundleTypeRole</key><string>Editor</string>
+			<key>LSHandlerRank</key><string>Owner</string>
+			<key>LSItemContentTypes</key><array><string>public.plain-text</string><string>public.html</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>Probe Ext</string>
+			<key>CFBundleTypeRole</key><string>Viewer</string>
+			<key>CFBundleTypeExtensions</key><array><string>prbx</string><string>prby</string></array>
+			<key>CFBundleTypeMIMETypes</key><array><string>text/x-probe</string></array>
+			<key>CFBundleTypeOSTypes</key><array><string>PRBX</string></array>
+			<key>CFBundleTypeIconFile</key><string>probe.icns</string>
+		</dict>
+	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key><string>Probe URL</string>
+			<key>CFBundleURLSchemes</key><array><string>probeurl</string><string>probe2</string></array>
+			<key>CFBundleTypeRole</key><string>Viewer</string>
+		</dict>
+	</array>
+</dict>
+</plist>

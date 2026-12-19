@@ -8,8 +8,9 @@ It goes through Launch Services like a click in the Dock: `LSOpenCFURLRef` (path
 |---|---|
 | `open -b com.apple.calculator` | the bundle id is found in the lsd database; the application starts |
 | `open -a NAME`, `open PATH.app` | the application starts (also Pafari, TextEdit, KeyboardSetupAssistant) |
-| `open FILE`, `open URL` | -10814 (no application knows how to open it): the lsd database has Bundle records but no Claim records, so Launch Services finds no default handler for a type or a URL scheme (LaunchServices/lsd/apps.m: "Claims, types and services are not written yet"; layout of the Claim record: research LAUNCHSERVICES-WIRE.md 5.14, fields w0..w9 not decoded) |
-| `open -a APP FILE` | the application starts; the file is NOT delivered (the 'odoc' Apple event has no route: appleeventsd only answers the check-in) |
-| any launch | the tool prints `LSOpenURLsWithRole() failed with error -600` and exits 1 although the process was started: the client library of Launch Services finds no record of the new process in launchservicesd right after the launch (the Dock ignores the status) |
+| `open FILE`, `open URL` | the default application of the type or scheme starts (2026-12-19, own VM): lsd now writes Claim records (lsd/claims.m), so `.txt` goes to TextEdit, `.png` / `.pdf` to the application whose claim wins, https to the browser; exit 0 |
+| `open -a APP FILE`, `-b ID FILE` | the application starts and the file arrives as the 'odoc' Apple event: Apple's AE.framework in this tool announces the launched process to appleeventsd (command 700), looks it up (300, answered when the process has checked in) and sends the event to its port; Preview shows the PNG, TextEdit receives the open request |
+| any launch | exit 0 (was: `LSOpenURLsWithRole() failed with error -600`, exit 1): launchservicesd's answer to 600 (`_CASNotifyServerSideAboutLaunchedApplication`) carried -600 because the pid is a uint64 in the Mac's message and was read as an int64; now the record of the launched process is made from the client's info |
+| `-a NAME` | a bundle in /System/Applications that holds only the Mac's resources (no program) is passed over for one that has a program (Preview: /Applications) |
 
 Not done: `-W`, `-f`, `-i`, `-o`, `-s`; `-R` opens the folder that holds the item in the Finder (does not select it).

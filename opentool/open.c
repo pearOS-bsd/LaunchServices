@@ -105,11 +105,18 @@ static CFURLRef find_app_by_name(const char *name)
 	}
 	if (h) { snprintf(home, sizeof home, "%s/Applications", h); dirs[6] = home; }
 	if (getcwd(cwd, sizeof cwd)) dirs[7] = cwd;
+	/* a bundle of the system volume that holds only the resources of the Mac's application (no program in Contents/MacOS) is passed over for one that can run: Preview is
+	 * in /System/Applications as a skeleton and in /Applications with its program; the Mac's tool asks Launch Services, which does not register the skeleton */
+	{ char first[PATHMAX], exe[PATHMAX]; first[0] = 0;
 	for (i = 0; i < 9; i++) {
 		if (!dirs[i]) continue;
 		snprintf(path, sizeof path, "%s/%s.app", dirs[i], base);
-		if (is_dir(path)) return path_url(path, 1);
+		if (!is_dir(path)) continue;
+		snprintf(exe, sizeof exe, "%s/Contents/MacOS/%s", path, base);
+		if (access(exe, 1) == 0) return path_url(path, 1);
+		if (!first[0]) snprintf(first, sizeof first, "%s", path);
 	}
+	if (first[0]) return path_url(first, 1); }
 	return 0;
 }
 static CFURLRef find_app_by_id(const char *bid)

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key><string>test.claimprobe3</string>
+	<key>CFBundleName</key><string>ClaimProbe3</string>
+	<key>CFBundleExecutable</key><string>ClaimProbe3</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleVersion</key><string>1</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict><key>CFBundleTypeName</key><string>A NSDocumentClass</string><key>CFBundleTypeExtensions</key><array><string>pra</string></array><key>NSDocumentClass</key><string>Foo</string></dict>
+		<dict><key>CFBundleTypeName</key><string>B Related</string><key>CFBundleTypeExtensions</key><array><string>prb</string></array><key>NSIsRelatedItemType</key><true/></dict>
+		<dict><key>CFBundleTypeName</key><string>C InPlace</string><key>CFBundleTypeExtensions</key><array><string>prc</string></array><key>LSSupportsOpeningDocumentsInPlace</key><true/></dict>
+		<dict><key>CFBundleTypeName</key><string>D Wild</string><key>LSItemContentTypes</key><array><string>public.data</string></array></dict>
+		<dict><key>CFBundleTypeName</key><string>E Star</string><key>CFBundleTypeExtensions</key><array><string>*</string></array></dict>
+		<dict><key>CFBundleTypeName</key><string>F Collab</string><key>CFBundleTypeExtensions</key><array><string>prf</string></array><key>NSSupportsCollaboration</key><true/><key>NSExportableTypes</key><array><string>public.data</string></array></dict>
+		<dict><key>CFBundleTypeName</key><string>G Icon</string><key>CFBundleTypeExtensions</key><array><string>prg</string></array><key>CFBundleTypeIconFiles</key><array><string>g.icns</string></array><key>CFBundleTypeIconFile</key><string>gg.icns</string></dict>
+	</array>
+</dict>
+</plist>

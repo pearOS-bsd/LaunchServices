@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key><string>Test.ClaimProbe2</string>
+	<key>CFBundleName</key><string>ClaimProbe2</string>
+	<key>CFBundleExecutable</key><string>ClaimProbe2</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleVersion</key><string>1</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeExtensions</key><array><string>PRBZ</string><string>.dot</string></array>
+			<key>CFBundleTypeOSTypes</key><array><string>prbz</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>Pkg Type</string>
+			<key>CFBundleTypeRole</key><string>Shell</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>LSTypeIsPackage</key><true/>
+			<key>LSItemContentTypes</key><array><string>Public.Plain-Text</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>None Type</string>
+			<key>CFBundleTypeRole</key><string>None</string>
+			<key>LSHandlerRank</key><string>None</string>
+			<key>CFBundleTypeIconFile</key><string>probe</string>
+			<key>LSItemContentTypes</key><array><string>com.example.mytype</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>Wild</string>
+			<key>CFBundleTypeExtensions</key><array><string>*</string></array>
+			<key>LSItemContentTypes</key><array><string>public.data</string></array>
+			<key>NSExportableTypes</key><array><string>public.data</string></array>
+			<key>NSDocumentClass</key><string>Foo</string>
+			<key>LSSupportsOpeningDocumentsInPlace</key><true/>
+			<key>NSIsRelatedItemType</key><true/>
+		</dict>
+	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key><string>URL2</string>
+			<key>CFBundleURLIconFile</key><string>probeurl.icns</string>
+			<key>CFBundleURLSchemes</key><array><string>PROBEU</string></array>
+		</dict>
+	</array>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key><string>com.example.MyType</string>
+			<key>UTTypeDescription</key><string>My Type</string>
+			<key>UTTypeConformsTo</key><array><string>public.data</string></array>
+			<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>myt</string></array></dict>
+		</dict>
+	</array>
+</dict>
+</plist>
