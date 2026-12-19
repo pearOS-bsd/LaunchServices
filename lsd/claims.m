@@ -81,6 +81,7 @@ static uint32_t AddClaim(ls_db *db, uint32_t bundle, NSString *name, uint32_t ro
 uint32_t LSDRegisterClaims(ls_db *db, uint32_t bundle, NSString *real, NSDictionary *info)
 {
 	NSMutableArray<NSNumber *> *units = [NSMutableArray array];
+	if (getenv("LSD_LOG")) fprintf(stderr, "lsd: claims of %s: %lu document types, %lu url types\n", real.UTF8String, (unsigned long)[info[@"CFBundleDocumentTypes"] count], (unsigned long)[info[@"CFBundleURLTypes"] count]);
 	id docs = info[@"CFBundleDocumentTypes"], urls = info[@"CFBundleURLTypes"];
 	if ([docs isKindOfClass: [NSArray class]]) for (NSDictionary *d in docs) {
 		if (![d isKindOfClass: [NSDictionary class]]) continue;
