@@ -986,7 +986,6 @@ static void handle(xpc_connection_t peer, xpc_object_t m)
 			if (!a->modifiers) a->modifiers = xpc_dictionary_create(NULL, NULL, 0);
 			xpc_dictionary_apply(mod, ^bool(const char *k, xpc_object_t v) { xpc_dictionary_set_value(a->modifiers, k, v); return true; });
 		}
-		{ xpc_object_t res = xpc_copy(a->info); xpc_dictionary_set_value(r, "result", res); xpc_release(res); }
 		ok = true;
 		break;
 	}
@@ -1061,6 +1060,7 @@ static void handle(xpc_connection_t peer, xpc_object_t m)
 			if (!a->modifiers) a->modifiers = xpc_dictionary_create(NULL, NULL, 0);
 			xpc_dictionary_apply(mod, ^bool(const char *k, xpc_object_t v) { xpc_dictionary_set_value(a->modifiers, k, v); return true; });
 		}
+		{ xpc_object_t res = xpc_copy(a->info); xpc_dictionary_set_value(r, "result", res); xpc_release(res); }
 		ok = true;
 		break;
 	}
