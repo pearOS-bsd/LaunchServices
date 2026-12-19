@@ -22,6 +22,7 @@ extern mach_port_t xpc_dictionary_copy_mach_send(xpc_object_t, const char *);
 #include <stdlib.h>
 #include <string.h>
 #include <signal.h>
+#include <errno.h>
 #include <sys/stat.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
@@ -480,6 +481,51 @@ static void app_remove(struct app *a, int64_t exitStatus)
 	LOG("application 0x%x pid %d removed", a->asn, a->pid);
 }
 
+/* 600: _CASNotifyServerSideAboutLaunchedApplication {pid (uint64), asn (allocated by 120), info, modifiers, executableFD, rbExitNotification}.  The process the client launched
+ * has no record yet (it has not checked in): the daemon makes it from the client's info and the ASN the client allocated, answers with it ("result": the record), and the
+ * application's own check-in (500) finds the record by pid and keeps the ASN (probed on macOS 26.7.2 with a real child process: 360 by the ASN and by the pid ASN answer
+ * after the 600, no LSApplicationHasRegistered yet, ApplicationType "BackgroundOnly" when the client's info has none, Hidden false for foreground ones).  Before this the
+ * pid was read as an int64 and was 0 (the Mac's client sends a uint64), so every launch answered -600 and the client library returned procNotFound for a started application. */
+static struct app *launch_in(struct session *s, xpc_object_t m, pid_t pid)
+{
+	xpc_object_t in = xpc_dictionary_get_value(m, "info");
+	uint64_t want = xpc_dictionary_get_uint64(m, "asn");
+	struct app *a = calloc(1, sizeof *a);
+	const char *v;
+
+	a->s = s;
+	a->asn = (want && (want >> 32) == 0 && !app_by_asn(s, (uint32_t)want)) ? (uint32_t)want : (gNextASN++) * 0x1001;
+	a->pid = pid;
+	a->changes = FIRST_CHANGE_COUNT;
+	a->info = xpc_dictionary_create(NULL, NULL, 0);
+	a->flags = 0;
+	a->deathPort = MACH_PORT_NULL;
+	struct app **p = &s->apps; while (*p) p = &(*p)->next; *p = a;
+	if (in != NULL && xpc_get_type(in) == XPC_TYPE_DICTIONARY) xpc_dictionary_apply(in, ^bool(const char *k, xpc_object_t val) { xpc_dictionary_set_value(a->info, k, val); return true; });
+	if (!xpc_dictionary_get_string(a->info, "LSExecutableFileName") && (v = xpc_dictionary_get_string(a->info, "CFBundleExecutablePath")) != NULL)
+		xpc_dictionary_set_string(a->info, "LSExecutableFileName", strrchr(v, '/') ? strrchr(v, '/') + 1 : v);
+	set_lower(a->info, "LSExecutableFileName", "LSExecutableFilenameLowerCaseKey");
+	set_lower(a->info, "CFBundleIdentifier", "BundleIdentifierLowerCase");
+	set_lower(a->info, "CFBundleName", "CFBundleNameLowerCase");
+	if (!xpc_dictionary_get_string(a->info, "ApplicationType")) { xpc_dictionary_set_string(a->info, "ApplicationType", "BackgroundOnly"); xpc_dictionary_set_bool(a->info, "CanBecomeFrontmost", false); }
+	if (is_foreground(a) && !xpc_dictionary_get_value(a->info, "Hidden")) xpc_dictionary_set_bool(a->info, "Hidden", false);
+	if (!xpc_dictionary_get_value(a->info, "LSApplicationMemberCoalitionIDKey")) xpc_dictionary_set_int64(a->info, "LSApplicationMemberCoalitionIDKey", pid);
+	xpc_dictionary_set_int64(a->info, "pid", pid);
+	xpc_dictionary_set_value(a->info, "LSASN", asn_dict(a->asn));
+	if (!xpc_dictionary_get_value(a->info, "LSCheckInTime*")) xpc_dictionary_set_value(a->info, "LSCheckInTime*", xpc_date_create_from_current());
+	xpc_dictionary_set_int64(a->info, "ChangeCount", a->changes);
+	app_flags(a);
+	seed(s, SEED_LIST, 1); seed(s, SEED_VISIBLE, 1); seed(s, SEED_INFO, 4);
+	page_rewrite(s);
+	app_watch_death(a);
+	xpc_object_t ci = xpc_copy(a->info);
+	notify(s, kLSNotifyApplicationCreation, ci, 0, false);
+	xpc_release(ci);
+	notify_app(a, kLSNotifyApplicationBirth, a->info);
+	LOG("launched pid %d asn 0x%x %s (not checked in yet)", pid, a->asn, xpc_dictionary_get_string(a->info, "LSDisplayName") ?: "");
+	return a;
+}
+
 /* 500: check-in.  The record is the client's info plus what the daemon adds (shape of the Mac's 500 reply, LAUNCHSERVICES-WIRE.md 6.1) */
 static struct app *check_in(struct session *s, xpc_connection_t peer, xpc_object_t m, pid_t pid)
 {
@@ -537,8 +583,28 @@ static struct app *check_in(struct session *s, xpc_connection_t peer, xpc_object
 	if (fresh) {
 		mach_port_t dp = xpc_dictionary_get_value(m, "deathport") ? xpc_dictionary_copy_mach_send(m, "deathport") : MACH_PORT_NULL;
 		a->deathPort = dp;
-	} else
+	} else {
 		a->changes += 2;
+		if (!MACH_PORT_VALID(a->deathPort) && xpc_dictionary_get_value(m, "deathport")) {	/* a record made by 600 gets its death port at the check-in */
+			a->deathPort = xpc_dictionary_copy_mach_send(m, "deathport");
+			if (MACH_PORT_VALID(a->deathPort)) {
+				struct app *aa = a;
+				a->deathSource = dispatch_source_create(DISPATCH_SOURCE_TYPE_MACH_SEND, a->deathPort, DISPATCH_MACH_SEND_DEAD, gQ);
+				if (a->deathSource) { dispatch_source_set_event_handler(a->deathSource, ^{ LOG("deathport of pid %d dead", aa->pid); app_remove(aa, 0); }); dispatch_resume(a->deathSource); }
+			}
+		}
+		if (!(a->flags & F_REGISTERED)) {		/* the first check-in of a launched record: now registered, and the stopped-state notifications of a fresh check-in follow */
+			a->flags |= F_REGISTERED;
+			xpc_object_t st = xpc_dictionary_create(NULL, NULL, 0);
+			xpc_dictionary_set_string(st, "LSKeyBeingAdded", "LSStoppedState");
+			xpc_dictionary_set_bool(st, "LSStoppedState", false);
+			xpc_dictionary_set_value(st, "LSASN", asn_dict(a->asn));
+			xpc_dictionary_set_int64(st, "ChangeCount", a->changes);
+			notify_app(a, kLSNotifyApplicationStartedFromStoppedState, st);
+			notify_app(a, kLSNotifyApplicationInformationKeyAdded, st);
+			xpc_release(st);
+		}
+	}
 	xpc_dictionary_set_int64(a->info, "ChangeCount", a->changes);
 	app_flags(a);
 	if (fresh) {
@@ -920,6 +986,7 @@ static void handle(xpc_connection_t peer, xpc_object_t m)
 			if (!a->modifiers) a->modifiers = xpc_dictionary_create(NULL, NULL, 0);
 			xpc_dictionary_apply(mod, ^bool(const char *k, xpc_object_t v) { xpc_dictionary_set_value(a->modifiers, k, v); return true; });
 		}
+		{ xpc_object_t res = xpc_copy(a->info); xpc_dictionary_set_value(r, "result", res); xpc_release(res); }
 		ok = true;
 		break;
 	}
@@ -984,9 +1051,12 @@ static void handle(xpc_connection_t peer, xpc_object_t m)
 		xpc_dictionary_set_bool(r, "resendfullinfo", true);
 		break;
 	case 600: {	/* _CASNotifyServerSideAboutLaunchedApplication {pid, asn, info, modifiers}: without a pid the Mac answers error -600 and success */
-		pid_t pid = (pid_t)xpc_dictionary_get_int64(m, "pid");
+		uint64_t pu = xpc_dictionary_get_uint64(m, "pid");	/* the Mac's client sends a uint64 */
+		pid_t pid = (pid_t)(pu ? pu : (uint64_t)xpc_dictionary_get_int64(m, "pid"));
 		xpc_object_t mod = xpc_dictionary_get_value(m, "modifiers");
-		if (pid <= 0 || (a = app_by_pid(s, pid)) == NULL) { xpc_dictionary_set_int64(r, "error", -600); ok = true; break; }
+		if (pu == 0 && pid > 0) pid = 0;		/* an int64 pid is not what the client sends: the Mac's daemon answers -600 for it (probed) */
+		if (pid <= 0 || (kill(pid, 0) != 0 && errno != EPERM)) { xpc_dictionary_set_int64(r, "error", -600); ok = true; break; }
+		if ((a = app_by_pid(s, pid)) == NULL) a = launch_in(s, m, pid);
 		if (mod && xpc_get_type(mod) == XPC_TYPE_DICTIONARY && !a->modifiersReturned) {
 			if (!a->modifiers) a->modifiers = xpc_dictionary_create(NULL, NULL, 0);
 			xpc_dictionary_apply(mod, ^bool(const char *k, xpc_object_t v) { xpc_dictionary_set_value(a->modifiers, k, v); return true; });
