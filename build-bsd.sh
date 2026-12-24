@@ -18,7 +18,7 @@ PY
 T="--target=x86_64-apple-macosx14.0 -DXNU_PLATFORM_MacOSX -nostdinc -isystem $RES -isystem $I"
 OBJC="$T -x objective-c -fobjc-runtime=macosx-14.0 -fobjc-arc -Wno-everything -Werror=implicit-function-declaration -Werror=int-conversion -O1 -isystem $OUT/ravyn -isystem $W/sdk/stubs -I$H/compat -include $H/compat/LSCompat.h"
 ERR=0
-for f in main apps commonstrings types claims; do o="$OUT/o/lsd-$f.o"; clang $OBJC -c "$H/lsd/$f.m" -o "$o" 2>"$o.err" || { ERR=1; echo "== lsd/$f"; grep error "$o.err" | head -30; }; done
+for f in main apps commonstrings types claims handlers; do o="$OUT/o/lsd-$f.o"; clang $OBJC -c "$H/lsd/$f.m" -o "$o" 2>"$o.err" || { ERR=1; echo "== lsd/$f"; grep error "$o.err" | head -30; }; done
 for f in csstore lsdb; do clang $T -std=gnu11 -Wno-everything -O1 -c "$H/store/$f.c" -o "$OUT/o/$f.o" || ERR=1; done
 [ $ERR = 0 ] || { echo "compile errors"; exit 1; }
 for n in Foundation CoreFoundation; do
@@ -37,4 +37,5 @@ file "$OUT/settingspanes" | cut -c1-110
 # open: the command line client of Launch Services (opentool/open.c; installed as /usr/bin/open)
 DARWINATOR="$P/darwinator" sh "$H/opentool/build-bsd.sh" "$OUT/opentool" && cp "$OUT/opentool/open" "$OUT/open" || echo "NOTE: open did not build"
 # tests (WITH_TESTS=1): test/lsquery.m
-if [ -n "$WITH_TESTS" ]; then clang $OBJC -c "$H/test/lsquery.m" -o "$OUT/o/lsquery.o" && $LD $L -framework Foundation -framework CoreFoundation -o "$OUT/lsquery" "$OUT/o/lsquery.o"; fi
+if [ -n "$WITH_TESTS" ]; then clang $OBJC -c "$H/test/lsquery.m" -o "$OUT/o/lsquery.o" && $LD $L -framework Foundation -framework CoreFoundation -o "$OUT/lsquery" "$OUT/o/lsquery.o"
+	clang $OBJC -DPEAR_OPEN_HEADERS -c "$H/test/handlers_probe.m" -o "$OUT/o/handlers_probe.o" && $LD $L -framework Foundation -framework CoreFoundation -o "$OUT/handlers_probe" "$OUT/o/handlers_probe.o"; fi

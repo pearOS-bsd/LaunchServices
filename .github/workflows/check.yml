@@ -15,7 +15,7 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - run: make -f Makefile.lsd build/lsd && sh test/seed_check.sh build/lsd && sh test/claims_check.sh build/lsd
+      - run: make -f Makefile.lsd build/lsd && sh test/seed_check.sh build/lsd && sh test/claims_check.sh build/lsd && sh test/handlers_check.sh build/lsd
       - name: eight builds of the database at once (registrations from several connections)
         run: build/lsd --write /tmp/parallel.csstore 8
   launchservicesd:

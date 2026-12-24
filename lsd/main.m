@@ -12,6 +12,7 @@
 #import <unistd.h>
 #import "../store/lsdb.h"
 #import "apps.h"
+#import "handlers.h"
 
 #define MSG(T, ...) ((T (*)(__VA_ARGS__))objc_msgSend)
 
@@ -87,6 +88,7 @@ static BOOL ReadPrevious(NSString *path, uint8_t uuid[16], uint64_t *seq)
 	for (NSString *p in self.registered) LSDNoteExecutable(p);
 	NSUInteger napps = LSDSeedApplications(db, container, visited);
 	for (NSString *p in self.registered) if (![visited containsObject: p.stringByStandardizingPath] && LSDRegisterApplication(db, p, container)) napps++;	/* the seeded ones are in already */
+	LSDLoadHandlers(db);	/* the user's default handlers, after the records that take the keys before them */
 	in.sequence = ls_sequence(db);
 	self.sequence = in.sequence;
 	size_t n = 0;
@@ -140,7 +142,8 @@ static BOOL ReadPrevious(NSString *path, uint8_t uuid[16], uint64_t *seq)
 @end
 
 /* com.apple.lsd.modifydb (_LSDModifyProtocol, research/docs/LAUNCHSERVICES-WIRE.md 2.2): registration of a bundle a client found unregistered rebuilds the
- * database with it (the next getServerStore... returns the new store, its sequence bumped); the other changes are answered with success and not kept yet. */
+ * database with it (the next getServerStore... returns the new store, its sequence bumped); handler changes are kept (handlers.m); the other
+ * changes are answered with success and not kept yet. */
 @interface LSDModifyService : NSObject <NSXPCListenerDelegate>
 @property (weak) LSDReadService *db;
 @end
@@ -170,12 +173,26 @@ static BOOL ReadPrevious(NSString *path, uint8_t uuid[16], uint64_t *seq)
 - (void)performPostUninstallationUnregistrationOfBundleID:(NSString *)b operationUUID:(NSUUID *)op unregisterType:(unsigned)t precondition:(id)pre reply:(void (^)(id, NSError *))reply { Log(@"modify: performPostUninstallationUnregistration %@", b); reply(nil, OSStatusError(-4, nil)); }
 - (void)performUpdateOfPersonasOfBundleIDs:(NSSet *)b toPersonaUniqueStrings:(NSSet *)p operationUUID:(NSUUID *)op reply:(void (^)(id, NSError *))reply { reply(nil, OSStatusError(-4, nil)); }
 - (void)updateRecordForApp:(NSString *)b withSINF:(NSDictionary *)s iTunesMetadata:(NSDictionary *)i placeholderMetadata:(NSDictionary *)p sendNotification:(int)n operationUUID:(NSUUID *)op returnSaveToken:(BOOL)t completionHandler:(void (^)(BOOL, id, NSError *))reply { reply(NO, nil, OSStatusError(-4, nil)); }
-- (void)setHandler:(NSString *)b version:(struct { unsigned char v[32]; })v forURLScheme:(NSString *)s completionHandler:(void (^)(BOOL, NSError *))reply { Log(@"modify: setHandler %@ for scheme %@", b, s); reply(YES, nil); }
-- (void)setHandler:(NSString *)b version:(struct { unsigned char v[32]; })v roles:(unsigned)r forContentType:(NSString *)t completionHandler:(void (^)(BOOL, NSError *))reply { Log(@"modify: setHandler %@ for type %@", b, t); reply(YES, nil); }
-- (void)removeHandlerForURLScheme:(NSString *)s completionHandler:(void (^)(BOOL, NSError *))reply { reply(YES, nil); }
-- (void)removeHandlerForContentType:(NSString *)t roles:(unsigned)r completionHandler:(void (^)(BOOL, NSError *))reply { reply(YES, nil); }
-- (void)removeAllHandlerPrefsForBundleID:(NSString *)b completionHandler:(void (^)(BOOL, NSError *))reply { reply(YES, nil); }
-- (void)removeAllHandlersWithCompletionHandler:(void (^)(BOOL, NSError *))reply { reply(YES, nil); }
+/* the user's default handlers (handlers.m): the file is changed and the database rebuilt with its records */
+- (void)finishHandlers:(BOOL)changed reply:(void (^)(BOOL, NSError *))reply
+{
+	BOOL ok = changed && [self.db writeDatabase];
+	reply(ok, ok ? nil : OSStatusError(-10813, nil));
+}
+- (void)setHandler:(NSString *)b version:(struct { unsigned char v[32]; })v forURLScheme:(NSString *)s completionHandler:(void (^)(BOOL, NSError *))reply
+{
+	Log(@"modify: setHandler %@ for scheme %@", b, s);
+	@synchronized (self) { [self finishHandlers: LSDSetHandler(b, &v, 0xffffffffu, nil, s) reply: reply]; }
+}
+- (void)setHandler:(NSString *)b version:(struct { unsigned char v[32]; })v roles:(unsigned)r forContentType:(NSString *)t completionHandler:(void (^)(BOOL, NSError *))reply
+{
+	Log(@"modify: setHandler %@ for type %@ roles %#x", b, t, r);
+	@synchronized (self) { [self finishHandlers: LSDSetHandler(b, &v, r, t, nil) reply: reply]; }
+}
+- (void)removeHandlerForURLScheme:(NSString *)s completionHandler:(void (^)(BOOL, NSError *))reply { @synchronized (self) { [self finishHandlers: LSDRemoveHandlers(nil, s, 0xffffffffu) reply: reply]; } }
+- (void)removeHandlerForContentType:(NSString *)t roles:(unsigned)r completionHandler:(void (^)(BOOL, NSError *))reply { @synchronized (self) { [self finishHandlers: LSDRemoveHandlers(t, nil, r) reply: reply]; } }
+- (void)removeAllHandlerPrefsForBundleID:(NSString *)b completionHandler:(void (^)(BOOL, NSError *))reply { @synchronized (self) { [self finishHandlers: b.length && LSDRemoveHandlersForBundle(b) reply: reply]; } }
+- (void)removeAllHandlersWithCompletionHandler:(void (^)(BOOL, NSError *))reply { @synchronized (self) { [self finishHandlers: LSDRemoveHandlersForBundle(nil) reply: reply]; } }
 - (void)setPreferenceValue:(id)v forKey:(NSString *)k forApplicationAtURL:(NSURL *)u completionHandler:(void (^)(BOOL, NSError *))reply { Log(@"modify: setPreferenceValue %@", k); reply(YES, nil); }
 - (void)setPreferenceValueForCallingApplication:(id)v forKey:(NSString *)k completionHandler:(void (^)(BOOL, NSError *))reply { Log(@"modify: setPreferenceValueForCallingApplication %@", k); reply(YES, nil); }
 - (void)setDatabaseIsSeeded:(BOOL)seeded completionHandler:(void (^)(BOOL, NSError *))reply { Log(@"modify: setDatabaseIsSeeded %d", seeded); reply(YES, nil); }
