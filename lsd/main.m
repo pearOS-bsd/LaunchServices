@@ -59,7 +59,14 @@ static BOOL ReadPrevious(NSString *path, uint8_t uuid[16], uint64_t *seq)
 @end
 
 @implementation LSDReadService
+/* One build at a time.  NSXPC calls the two services of this program from a queue per connection, so two clients that register bundles at login call this at
+ * once, and the builder has global state (extension points, plug-in UUIDs, executables): without the lock lsd died in malloc (abort in a CFDictionary rehash). */
 - (BOOL)writeDatabase
+{
+	@synchronized (self) { return [self buildDatabase]; }
+}
+
+- (BOOL)buildDatabase
 {
 	ls_db_info in = { .system_version = { 26, 7, 2, 0 }, .build = "25G332", .model = "/iMac19,1", .xcode = "2416", .created = (uint32_t)time(NULL) };
 	uint64_t seq = 0;
@@ -143,8 +150,10 @@ static BOOL ReadPrevious(NSString *path, uint8_t uuid[16], uint64_t *seq)
 	NSString *path = url.path.stringByStandardizingPath;
 	BOOL ok = NO;
 	if (path.length && [[NSFileManager defaultManager] fileExistsAtPath: [path stringByAppendingPathComponent: @"Contents/Info.plist"]]) {
-		if (![self.db.registered containsObject: path]) [self.db.registered addObject: path];
-		ok = [self.db writeDatabase];
+		@synchronized (self.db) {		/* "registered" is read by the build */
+			if (![self.db.registered containsObject: path]) [self.db.registered addObject: path];
+			ok = [self.db writeDatabase];
+		}
 	}
 	Log(@"modify: registerItemInfo %@: %s (sequence %llu)", path, ok ? "registered" : "not a bundle", (unsigned long long)self.db.sequence);
 	reply(ok, (unsigned)self.db.sequence, nil, NO, ok ? nil : OSStatusError(-10811, nil));
@@ -196,9 +205,11 @@ int main(int argc, char **argv)
 		LSDReadService *read = [LSDReadService new];
 		read.storePath = StorePath();
 		read.registered = [NSMutableArray array];
-		if (argc == 3 && !strcmp(argv[1], "--write")) {               /* build the database into a file and exit (tests, CI): no Mach service is touched */
+		if ((argc == 3 || argc == 4) && !strcmp(argv[1], "--write")) {               /* build the database into a file and exit (tests, CI): no Mach service is touched; a count builds it that many times at once */
 			read.storePath = @(argv[2]);
-			return [read writeDatabase] ? 0 : 1;
+			__block BOOL ok = YES;
+			dispatch_apply(argc == 4 ? (size_t)MAX(atoi(argv[3]), 1) : 1, dispatch_get_global_queue(0, 0), ^(size_t i) { if (![read writeDatabase]) ok = NO; });
+			return ok ? 0 : 1;
 		}
 		if (![read writeDatabase]) fprintf(stderr, "lsd: cannot write the database %s\n", read.storePath.UTF8String);
 		NSXPCListener *mapdb = [[NSXPCListener alloc] initWithMachServiceName: @"com.apple.lsd.mapdb"];
