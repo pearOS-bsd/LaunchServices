@@ -84,3 +84,12 @@ jobs:
           R="/System/Applications/System Settings.app/Contents/Resources"
           ls "$R" | grep -v lproj
           for f in "$R"/*.plist; do echo "== $f"; plutil -p "$f" | head -150; done
+  handlers-reference:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: what the runner's own Launch Services does with default handlers
+        run: |
+          sw_vers -productVersion
+          clang -fobjc-arc test/handlers_probe.m -framework Foundation -framework CoreServices -o handlers_probe
+          ./handlers_probe
