@@ -14,7 +14,7 @@ static void Dump(const char *step)
 	for (NSDictionary *e in all) {
 		if ([e.description rangeOfString: @"pearprobe" options: NSCaseInsensitiveSearch].location == NSNotFound) continue;
 		NSMutableDictionary *m = [e mutableCopy];
-		if (m[@"LSHandlerModificationDate"]) m[@"LSHandlerModificationDate"] = [NSString stringWithFormat: @"<%s>", [m[@"LSHandlerModificationDate"] objCType]];
+		if (m[@"LSHandlerModificationDate"]) m[@"LSHandlerModificationDate"] = [NSString stringWithFormat: @"<%s, %.0f s from CFAbsoluteTime now>", [m[@"LSHandlerModificationDate"] objCType], [m[@"LSHandlerModificationDate"] doubleValue] - CFAbsoluteTimeGetCurrent()];
 		printf("%s\n", [[m.description stringByReplacingOccurrencesOfString: @"\n" withString: @" "] UTF8String]);
 	}
 }
