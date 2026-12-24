@@ -1,6 +1,6 @@
 /* Registration of an application in the Launch Services database: the Bundle record (588 bytes), its Alias (CFURL bookmark data), its strings, property lists and
  * bindings, shaped like what the Mac's lsd writes.  Layout and evidence: research/docs/LAUNCHSERVICES-WIRE.md 5.6, 5.10-5.13 (and tools/launchservices/lsapp.py,
- * the research writer this follows field by field).  Claims (claims.m) and the types of application bundles are written; services are not written yet.  Plug-ins: research 13.  Our own code (BSD-2-Clause). */
+ * the research writer this follows field by field).  Claims, the types of application bundles and the Services menu records (claims.m) are written.  Plug-ins: research 13.  Our own code (BSD-2-Clause). */
 #import <Foundation/Foundation.h>
 #import <sys/stat.h>
 #import <mach-o/loader.h>
@@ -489,6 +489,8 @@ uint32_t LSDRegisterApplication(ls_db *db, NSString *path, uint32_t container)
 		size_t len = 0; uint8_t *rec = ls_unit_payload(db, LS_T_BUNDLE, unit, &len);
 		if (rec && len >= 524) { if (claims) p32(rec, 500, claims); if (types) p32(rec, 504, types); }	/* Bundle.claims, Bundle.types */
 	}
+	uint32_t services = LSDRegisterServices(db, unit, info);
+	if (services) { size_t len = 0; uint8_t *rec = ls_unit_payload(db, LS_T_BUNDLE, unit, &len); if (rec && len >= 524) p32(rec, 508, services); }	/* Bundle.services */
 	uint32_t plugs = RegisterPluginsOf(db, real, unit, container, 0);
 	if (plugs) { size_t len = 0; uint8_t *rec = ls_unit_payload(db, LS_T_BUNDLE, unit, &len); if (rec && len >= 524) p32(rec, 520, plugs); }	/* Bundle.plugins */
 	ls_set_sequence(db, seq);
@@ -542,7 +544,7 @@ static NSUInteger ScanPath(ls_db *db, NSString *path, uint32_t container, NSMuta
 	if (depth > 0 && [a[NSFileType] isEqual: NSFileTypeSymbolicLink]) return 0;
 	if (![a[NSFileType] isEqual: NSFileTypeDirectory]) return 0;
 	NSString *ext = path.pathExtension;
-	if ([ext isEqualToString: @"app"]) {
+	if ([ext isEqualToString: @"app"] || [ext isEqualToString: @"service"]) {				/* a .service is an application bundle too */
 		if (!db) { LSDNoteExecutable(path); return 0; }					/* collecting pass */
 		return LSDRegisterApplication(db, path, container) ? 1 : 0;
 	}

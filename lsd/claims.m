@@ -120,3 +120,75 @@ uint32_t LSDRegisterClaims(ls_db *db, uint32_t bundle, NSString *real, NSDiction
 	uint32_t ids[units.count]; for (NSUInteger i = 0; i < units.count; i++) ids[i] = units[i].unsignedIntValue;
 	return ls_array(db, ids, units.count);
 }
+
+/* Service records: what an application offers in the Services menu (NSServices of its Info.plist), as _LSRegisterServices and LaunchServices::Service::Add of
+ * LaunchServices 26.7.2 write them (decompiled; research/docs/LAUNCHSERVICES-WIRE.md "Service records").  44 bytes = 11 u32:
+ *   0 bundle   4 _LSBundleLibraryDelegate   8 NSPortName   12 NSMessage   16 NSMenuItem.default   20 NSKeyEquivalent.default   24 NSUserData
+ *   28 NSTimeout (-1 without one)   32 BindingList of NSSendTypes   36 of NSReturnTypes   40 flags (1 NSRestricted, 2 one of Apple's own services below)
+ * A type that can be declared (not dynamic, letters, digits, "." and "-") is listed as a uniform type, any other string as a pasteboard type. */
+static NSString *Str(id v) { return [v isKindOfClass: [NSString class]] ? v : nil; }
+static NSString *Default(id v) { return [v isKindOfClass: [NSDictionary class]] ? Str(v[@"default"]) : nil; }
+
+static BOOL Declarable(NSString *t)
+{
+	if (!t.length || [t.lowercaseString hasPrefix: @"dyn."]) return NO;
+	for (NSUInteger i = 0; i < t.length; i++) {
+		unichar c = [t characterAtIndex: i];
+		if (c < 128 && !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-')) return NO;
+	}
+	return YES;
+}
+
+static uint32_t TypeList(ls_db *db, id types)
+{
+	NSMutableArray *utis = [NSMutableArray array], *boards = [NSMutableArray array];
+	for (NSString *t in Strings(types)) [(Declarable(t) ? utis : boards) addObject: t];
+	/* the Mac's list is ordered by the string id of the class name */
+	BOOL first = S(db, kUTI.tag) < S(db, @"com.apple.nspboard-type");
+	return LSDBindingList(db, first ? @[ kUTI.tag, @"com.apple.nspboard-type" ] : @[ @"com.apple.nspboard-type", kUTI.tag ],
+	    first ? @[ utis, boards ] : @[ boards, utis ], first ? @[ @YES, @NO ] : @[ @NO, @YES ]);
+}
+
+uint32_t LSDRegisterServices(ls_db *db, uint32_t bundle, NSDictionary *info)
+{
+	NSString *const own[][2] = {
+		{ @"com.apple.BluetoothFileExchange", @"Send File To Bluetooth Device" },
+		{ @"com.apple.ChineseTextConverterService", @"ChineseTextConverter/Convert Selected Simplified Chinese File" },
+		{ @"com.apple.ChineseTextConverterService", @"ChineseTextConverter/Convert Selected Traditional Chinese File" },
+		{ @"com.apple.FolderActionsSetup", @"Folder Actions Setup" },
+		{ @"com.apple.ScriptEditor2", @"Script Editor/Get Result of AppleScript" },
+		{ @"com.apple.ScriptEditor2", @"Script Editor/Run as AppleScript" },
+		{ @"com.apple.finder", @"Finder/Open" },
+		{ @"com.apple.systemuiserver", @"Open URL" } };
+	id list = info[@"NSServices"];
+	if (![list isKindOfClass: [NSArray class]]) return 0;
+	NSString *bid = Str(info[@"CFBundleIdentifier"]);
+	NSMutableArray<NSNumber *> *units = [NSMutableArray array];
+	for (NSDictionary *d in list) {
+		if (![d isKindOfClass: [NSDictionary class]]) continue;
+		NSString *title = Default(d[@"NSMenuItem"]);
+		uint32_t flags = 0;
+		if ([d[@"NSRestricted"] respondsToSelector: @selector(boolValue)] && [d[@"NSRestricted"] boolValue]) flags = 1;
+		else if (title && bid) for (size_t i = 0; i < sizeof own / sizeof own[0]; i++)
+			if ([bid isEqualToString: own[i][0]] && [title isEqualToString: own[i][1]]) flags = 2;
+		id t = d[@"NSTimeout"];
+		int timeout = [t isKindOfClass: [NSString class]] || [t isKindOfClass: [NSNumber class]] ? [t intValue] : -1;
+		uint8_t r[44] = { 0 };
+		p32(r, 0, bundle);
+		p32(r, 4, S(db, Str(d[@"_LSBundleLibraryDelegate"])));
+		p32(r, 8, S(db, Str(d[@"NSPortName"])));
+		p32(r, 12, S(db, Str(d[@"NSMessage"])));
+		p32(r, 16, S(db, title));
+		p32(r, 20, S(db, Default(d[@"NSKeyEquivalent"])));
+		p32(r, 24, S(db, Str(d[@"NSUserData"])));
+		p32(r, 28, (uint32_t)(timeout < 0 ? -1 : timeout));
+		p32(r, 32, TypeList(db, d[@"NSSendTypes"]));
+		p32(r, 36, TypeList(db, d[@"NSReturnTypes"]));
+		p32(r, 40, flags);
+		uint32_t unit = ls_unit(db, LS_T_SERVICE, r, sizeof r);
+		if (unit) [units addObject: @(unit)];
+	}
+	if (!units.count) return 0;
+	uint32_t ids[units.count]; for (NSUInteger i = 0; i < units.count; i++) ids[i] = units[i].unsignedIntValue;
+	return ls_array(db, ids, units.count);
+}

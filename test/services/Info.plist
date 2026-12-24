@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleExecutable</key><string>ServiceProbe</string>
+	<key>CFBundleIdentifier</key><string>com.pearos.ServiceProbe</string>
+	<key>CFBundleName</key><string>ServiceProbe</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleVersion</key><string>1</string>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key><dict><key>default</key><string>Pear Probe/Upper Case</string></dict>
+			<key>NSKeyEquivalent</key><dict><key>default</key><string>U</string></dict>
+			<key>NSMessage</key><string>upper</string>
+			<key>NSPortName</key><string>ServiceProbe</string>
+			<key>NSUserData</key><string>probe data</string>
+			<key>NSTimeout</key><string>3000</string>
+			<key>NSSendTypes</key><array><string>NSStringPboardType</string><string>public.utf8-plain-text</string><string>Pear Board Type</string></array>
+			<key>NSReturnTypes</key><array><string>public.utf8-plain-text</string></array>
+		</dict>
+		<dict>
+			<key>NSMenuItem</key><dict><key>default</key><string>Pear Probe Restricted</string></dict>
+			<key>NSMessage</key><string>restricted</string>
+			<key>NSPortName</key><string>ServiceProbe</string>
+			<key>NSRestricted</key><true/>
+			<key>NSSendTypes</key><array><string>public.file-url</string></array>
+		</dict>
+	</array>
+</dict>
+</plist>

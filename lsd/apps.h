@@ -18,3 +18,4 @@ uint32_t LSDBindingList(ls_db *db, NSArray<NSString *> *classes, NSArray<NSArray
 uint32_t LSDNextKey(void);                                                                  /* the key every Claim / Type record takes (types.m) */
 uint32_t LSDRegisterBundleTypes(ls_db *db, uint32_t bundle, NSString *real, NSDictionary *info);   /* Type records of the UT*TypeDeclarations of an application: the Bundle.types array */
 uint32_t LSDRegisterClaims(ls_db *db, uint32_t bundle, NSString *real, NSDictionary *info);        /* Claim records of CFBundleDocumentTypes / CFBundleURLTypes: the Bundle.claims array (claims.m) */
+uint32_t LSDRegisterServices(ls_db *db, uint32_t bundle, NSDictionary *info);                        /* Service records of NSServices: the Bundle.services array (claims.m) */
