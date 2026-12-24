@@ -4,27 +4,24 @@ on:
   push:
     branches: [lsd-services]
 jobs:
-  services-and-prompt-reference:
+  prompt-reference:
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
-      - name: the runner's Launch Services records for the probe application
-        run: |
-          sw_vers -productVersion
-          clang -fobjc-arc test/services_probe.m -framework Foundation -o services_probe
-          A=$HOME/Applications/ServiceProbe.app; mkdir -p $A/Contents/MacOS
-          cp test/services/Info.plist $A/Contents/; printf '#!/bin/sh\n' > $A/Contents/MacOS/ServiceProbe; chmod +x $A/Contents/MacOS/ServiceProbe
-          ./services_probe $A
-          L=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
-          $L -dump | grep -B3 -A22 '^service id:.*' | grep -B12 -A14 'ServiceProbe' | head -80 || true
-      - name: the confirmation window of CoreServicesUIAgent
+      - name: what the confirmation window says, returns and writes
         run: |
           D=/System/Library/CoreServices/CoreServicesUIAgent.app/Contents
-          ls $D/Resources | head -60
-          for f in $D/Resources/*.loctable; do echo "== $f"; plutil -extract en xml1 -o - "$f" 2>/dev/null | grep -i -B1 -A1 'default\|keep\|browser' | head -80 || true; done
+          plutil -extract en xml1 -o - $D/Resources/ChangeDefaultHandler.loctable
           clang -fobjc-arc test/prompt_probe.m -framework Foundation -o prompt_probe
-          ( ./prompt_probe com.apple.TextEdit http 20 > prompt.out 2>&1 & )
-          sleep 8; cat prompt.out; screencapture -x prompt.png
-          osascript -e 'tell application "System Events" to tell process "CoreServicesUIAgent" to get {size, position, subrole, description of every UI element, name of every UI element, value of every static text} of every window' || true
-      - uses: actions/upload-artifact@v4
-        with: { name: prompt, path: prompt.png }
+          P=$HOME/Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist
+          win() { osascript -e 'tell application "System Events" to tell process "CoreServicesUIAgent" to get {value of every static text, name of every button} of every window' 2>&1; }
+          press() { osascript -e "tell application \"System Events\" to tell process \"CoreServicesUIAgent\" to click (first button of window 1 whose name begins with \"$1\")" 2>&1; }
+          try() { echo "=== $1 $2 $3"; ./prompt_probe $1 $2 > out 2>&1 & sleep 6; win; cat out; [ -n "$3" ] && press $3; sleep 4; cat out; plutil -p $P 2>/dev/null; killall CoreServicesUIAgent 2>/dev/null; wait; sleep 2; }
+          try com.apple.TextEdit http Keep
+          try com.apple.TextEdit http Use
+          try com.apple.TextEdit https
+          try com.apple.TextEdit public.html
+          try com.apple.TextEdit public.plain-text
+          try com.apple.TextEdit com.adobe.pdf Use
+          try com.apple.TextEdit mailto
+          try com.pearos.NoSuchApp http

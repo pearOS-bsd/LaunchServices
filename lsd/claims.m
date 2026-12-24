@@ -125,13 +125,14 @@ uint32_t LSDRegisterClaims(ls_db *db, uint32_t bundle, NSString *real, NSDiction
  * LaunchServices 26.7.2 write them (decompiled; research/docs/LAUNCHSERVICES-WIRE.md "Service records").  44 bytes = 11 u32:
  *   0 bundle   4 _LSBundleLibraryDelegate   8 NSPortName   12 NSMessage   16 NSMenuItem.default   20 NSKeyEquivalent.default   24 NSUserData
  *   28 NSTimeout (-1 without one)   32 BindingList of NSSendTypes   36 of NSReturnTypes   40 flags (1 NSRestricted, 2 one of Apple's own services below)
- * A type that can be declared (not dynamic, letters, digits, "." and "-") is listed as a uniform type, any other string as a pasteboard type. */
+ * A type that can be declared (not dynamic, with a dot, letters, digits, "." and "-") is listed as a uniform type, any other string as a pasteboard type. */
 static NSString *Str(id v) { return [v isKindOfClass: [NSString class]] ? v : nil; }
 static NSString *Default(id v) { return [v isKindOfClass: [NSDictionary class]] ? Str(v[@"default"]) : nil; }
 
 static BOOL Declarable(NSString *t)
 {
-	if (!t.length || [t.lowercaseString hasPrefix: @"dyn."]) return NO;
+	/* _UTTypeIdentifierIsValid: a name without a dot (NSStringPboardType) is listed by the Mac as a pasteboard type */
+	if (!t.length || [t.lowercaseString hasPrefix: @"dyn."] || [t rangeOfString: @"."].location == NSNotFound) return NO;
 	for (NSUInteger i = 0; i < t.length; i++) {
 		unichar c = [t characterAtIndex: i];
 		if (c < 128 && !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-')) return NO;
