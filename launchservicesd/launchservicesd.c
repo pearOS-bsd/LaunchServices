@@ -1164,6 +1164,9 @@ int main(int argc, char **argv)
 	xpc_connection_set_event_handler(svc, ^(xpc_object_t peer) {
 		if (xpc_get_type(peer) != XPC_TYPE_CONNECTION) return;
 		xpc_retain(peer);
+		/* a peer's handler runs on a global queue unless told otherwise: the records are read and written on gQ only (without this two clients raced in
+		 * page_write_app and it read a dictionary while another message changed it: SIGSEGV in xpc_dictionary_get_string) */
+		xpc_connection_set_target_queue(peer, gQ);
 		xpc_connection_set_event_handler(peer, ^(xpc_object_t m) {
 			if (xpc_get_type(m) == XPC_TYPE_DICTIONARY) handle(peer, m);
 			else if (m == XPC_ERROR_CONNECTION_INVALID) xpc_release(peer);
