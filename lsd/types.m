@@ -77,7 +77,7 @@ static uint32_t AddType(ls_db *db, NSDictionary *d, uint32_t bundle, NSDictionar
 	uint32_t confList = LSDBindingList(db, @[ @"com.apple.uniform-type-identifier" ], @[ parents ], @[ @YES ]);
 	uint8_t r[68] = { 0 };
 	p32(r, 0, LSDNextKey()); p32(r, 4, 1);
-	p32(r, 8, flags);                                        /* bit 0 active, 0x10 exported (the Mac: 0x11 for an exported type of an application, 0x01 imported) */
+	p32(r, 8, flags | ([d[@"UTTypeIsWildcard"] boolValue] ? 0x200 : 0));   /* bit 0 active, 0x10 exported (the Mac: 0x11 for an exported type of an application, 0x01 imported) */
 	p32(r, 12, S(db, low));
 	p32(r, 20, bundle);
 	p32(r, 24, Description(db, [d[@"UTTypeDescription"] isKindOfClass: [NSString class]] ? d[@"UTTypeDescription"] : nil, loctable));
@@ -93,6 +93,33 @@ static uint32_t AddType(ls_db *db, NSDictionary *d, uint32_t bundle, NSDictionar
 	return u;
 }
 
+/* The types of the system table that no bundle on this system declares.  On a Mac they come from Apple's applications, extensions and
+ * plug-ins (their Info.plists); uti_table.json, installed beside CoreTypes' own declarations, lists them.  PEAR_UTI_TABLE names
+ * another file (tests). */
+static NSArray<NSDictionary *> *TableTypes(NSString *root)
+{
+	const char *other = getenv("PEAR_UTI_TABLE");
+	NSData *data = [NSData dataWithContentsOfFile: other ? @(other) : [root stringByAppendingPathComponent: @"Contents/Resources/uti_table.json"]];
+	NSDictionary *table = data ? [NSJSONSerialization JSONObjectWithData: data options: 0 error: NULL] : nil;
+	static const struct { NSString *key, *cls; } classes[] = { { @"ext", @"public.filename-extension" }, { @"ostype", @"com.apple.ostype" },
+		{ @"mime", @"public.mime-type" }, { @"pboard", @"com.apple.nspboard-type" }, { @"model", @"com.apple.device-model-code" },
+		{ @"bt", @"public.bluetooth-vendor-product-id" } };
+	NSMutableArray *out = [NSMutableArray array];
+	for (NSDictionary *t in table[@"types"]) {
+		NSMutableDictionary *tags = [NSMutableDictionary dictionary];
+		for (size_t i = 0; i < sizeof classes / sizeof classes[0]; i++)
+			if ([t[@"tags"][classes[i].key] count]) tags[classes[i].cls] = t[@"tags"][classes[i].key];
+		NSMutableDictionary *d = [NSMutableDictionary dictionaryWithObject: tags forKey: @"UTTypeTagSpecification"];
+		if (t[@"uti"]) d[@"UTTypeIdentifier"] = t[@"uti"];
+		if (t[@"conforms"]) d[@"UTTypeConformsTo"] = t[@"conforms"];
+		if (t[@"desc"]) d[@"UTTypeDescription"] = t[@"desc"];
+		if ([t[@"icon"] isKindOfClass: [NSDictionary class]]) d[@"UTTypeIcons"] = t[@"icon"];
+		if ([t[@"flags"] containsObject: @"is-wildcard"]) d[@"UTTypeIsWildcard"] = @YES;
+		[out addObject: d];
+	}
+	return out;
+}
+
 NSUInteger LSDRegisterSystemTypes(ls_db *db, uint32_t container)
 {
 	NSString *root = @"/System/Library/CoreServices/CoreTypes.bundle";
@@ -102,7 +129,11 @@ NSUInteger LSDRegisterSystemTypes(ls_db *db, uint32_t container)
 	NSMutableArray<NSString *> *plists = [NSMutableArray arrayWithObject: [root stringByAppendingPathComponent: @"Contents/Info.plist"]];
 	NSString *lib = [root stringByAppendingPathComponent: @"Contents/Library"];
 	for (NSString *n in [[[NSFileManager defaultManager] contentsOfDirectoryAtPath: lib error: NULL] sortedArrayUsingSelector: @selector(compare:)])
-		if ([n.pathExtension isEqualToString: @"bundle"]) [plists addObject: [[lib stringByAppendingPathComponent: n] stringByAppendingPathComponent: @"Contents/Info.plist"]];
+		if ([n.pathExtension isEqualToString: @"bundle"]) {
+			/* some are flat bundles, with Info.plist at the top (RawCameraTypes.bundle) */
+			NSString *b = [lib stringByAppendingPathComponent: n], *deep = [b stringByAppendingPathComponent: @"Contents/Info.plist"];
+			[plists addObject: [[NSFileManager defaultManager] fileExistsAtPath: deep] ? deep : [b stringByAppendingPathComponent: @"Info.plist"]];
+		}
 	NSDictionary *loc = [NSDictionary dictionaryWithContentsOfFile: [root stringByAppendingPathComponent: @"Contents/Resources/InfoPlist.loctable"]];
 	NSMutableArray<NSNumber *> *units = [NSMutableArray array]; NSMutableSet *seen = [NSMutableSet set];
 	for (NSString *pl in plists) @autoreleasepool {
@@ -110,9 +141,14 @@ NSUInteger LSDRegisterSystemTypes(ls_db *db, uint32_t container)
 		for (NSString *key in @[ @"UTExportedTypeDeclarations", @"UTImportedTypeDeclarations" ]) for (NSDictionary *d in info[key]) {
 			if (![d isKindOfClass: [NSDictionary class]]) continue;
 			NSString *uti = d[@"UTTypeIdentifier"]; if (![uti isKindOfClass: [NSString class]] || [seen containsObject: uti.lowercaseString]) continue;
-			uint32_t u = AddType(db, d, bundle, loc, 1, [pl hasPrefix: lib] ? [pl.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent.lastPathComponent stringByAppendingString: @"/"] : nil);
+			uint32_t u = AddType(db, d, bundle, loc, 1, [pl hasPrefix: lib] ? [[pl substringFromIndex: lib.length + 1].pathComponents.firstObject stringByAppendingString: @"/"] : nil);
 			if (u) { [seen addObject: uti.lowercaseString]; [units addObject: @(u)]; if (!gDeclared) gDeclared = [NSMutableSet set]; [gDeclared addObject: uti.lowercaseString]; }
 		}
+	}
+	for (NSDictionary *d in TableTypes(root)) @autoreleasepool {
+		NSString *uti = d[@"UTTypeIdentifier"]; if (![uti isKindOfClass: [NSString class]] || [seen containsObject: uti.lowercaseString]) continue;
+		uint32_t u = AddType(db, d, bundle, loc, 1, nil);
+		if (u) { [seen addObject: uti.lowercaseString]; [units addObject: @(u)]; if (!gDeclared) gDeclared = [NSMutableSet set]; [gDeclared addObject: uti.lowercaseString]; }
 	}
 	uint32_t ids[units.count + 1]; for (NSUInteger i = 0; i < units.count; i++) ids[i] = units[i].unsignedIntValue;
 	size_t len = 0; uint8_t *rec = ls_unit_payload(db, LS_T_BUNDLE, bundle, &len);
