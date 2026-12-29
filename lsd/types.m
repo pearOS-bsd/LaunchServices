@@ -1,7 +1,9 @@
 /* The uniform types of the system in the Launch Services database: what the Mac's lsd writes when it registers CoreTypes.bundle (_LSRegisterTypeDeclarationsCommon ->
  * __UTTypeAddWithDeclarationDictionary -> __UTTypeAdd, __LSBindableActivate, __UTUpdateActiveTypeForIdentifier of LaunchServices 26.7.2, decompiled):
  *   Type record (68 bytes, units of table 20):  w0 key  w1 1  w2 flags (bit 0 = active)  w3 UTI (string)  w5 Bundle unit  w6 LocalizedString of UTTypeDescription
- *   w10 PropertyList of UTTypeIcons  w11 UTTypeReferenceURL (string)  w13 BindingList of UTTypeTagSpecification  w14 BindingList of UTTypeConformsTo (class = UTI)
+ *   w10 PropertyList of UTTypeIcons  w11 delegate path (the bundle of
+ *   Contents/Library that declares it, relative, with a slash)  w13 BindingList of UTTypeTagSpecification  w14 BindingList of UTTypeConformsTo (class = UTI)
+ *   w15 UTTypeReferenceURL (string)
  *   bindings: UTIBinding[UTI] += type;  tag bindings (ExtensionBinding, OSTypeBinding, MIMEBinding, NSPasteboardBinding, DeviceModelCodeBinding, BluetoothVendor...) += type;
  *   UTIBinding[parent] += (type | 3) for every UTI the type conforms to.
  * Without these records every UTType call of every Mac application finds nothing (the type of "a.txt" is "dyn.ah62d4rv4ge81k8dy", UTTypeConformsTo says no, the icon recipe
@@ -62,7 +64,7 @@ static uint32_t gKey;
 uint32_t LSDNextKey(void) { return ++gKey; }          /* the key counter claims, types and services share (CSBindableKeyMapNextKey) */
 static NSMutableSet<NSString *> *gDeclared;          /* UTIs that have a Type record in this database */
 
-static uint32_t AddType(ls_db *db, NSDictionary *d, uint32_t bundle, NSDictionary *loctable, uint32_t flags)
+static uint32_t AddType(ls_db *db, NSDictionary *d, uint32_t bundle, NSDictionary *loctable, uint32_t flags, NSString *delegate)
 {
 	NSString *uti = d[@"UTTypeIdentifier"];
 	if (![uti isKindOfClass: [NSString class]] || !uti.length) return 0;
@@ -80,7 +82,8 @@ static uint32_t AddType(ls_db *db, NSDictionary *d, uint32_t bundle, NSDictionar
 	p32(r, 20, bundle);
 	p32(r, 24, Description(db, [d[@"UTTypeDescription"] isKindOfClass: [NSString class]] ? d[@"UTTypeDescription"] : nil, loctable));
 	if ([d[@"UTTypeIcons"] isKindOfClass: [NSDictionary class]]) p32(r, 40, LSDPlistUnit(db, d[@"UTTypeIcons"]));
-	if ([d[@"UTTypeReferenceURL"] isKindOfClass: [NSString class]]) p32(r, 44, S(db, d[@"UTTypeReferenceURL"]));
+	if ([d[@"UTTypeReferenceURL"] isKindOfClass: [NSString class]]) p32(r, 60, S(db, d[@"UTTypeReferenceURL"]));
+	if (delegate) p32(r, 44, S(db, delegate));
 	p32(r, 52, tagList); p32(r, 56, confList);
 	uint32_t u = ls_unit(db, LS_T_TYPE, r, sizeof r);
 	if (!u) return 0;
@@ -107,7 +110,7 @@ NSUInteger LSDRegisterSystemTypes(ls_db *db, uint32_t container)
 		for (NSString *key in @[ @"UTExportedTypeDeclarations", @"UTImportedTypeDeclarations" ]) for (NSDictionary *d in info[key]) {
 			if (![d isKindOfClass: [NSDictionary class]]) continue;
 			NSString *uti = d[@"UTTypeIdentifier"]; if (![uti isKindOfClass: [NSString class]] || [seen containsObject: uti.lowercaseString]) continue;
-			uint32_t u = AddType(db, d, bundle, loc, 1);
+			uint32_t u = AddType(db, d, bundle, loc, 1, [pl hasPrefix: lib] ? [pl.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent.lastPathComponent stringByAppendingString: @"/"] : nil);
 			if (u) { [seen addObject: uti.lowercaseString]; [units addObject: @(u)]; if (!gDeclared) gDeclared = [NSMutableSet set]; [gDeclared addObject: uti.lowercaseString]; }
 		}
 	}
@@ -132,7 +135,7 @@ uint32_t LSDRegisterBundleTypes(ls_db *db, uint32_t bundle, NSString *real, NSDi
 			if (!gDeclared) gDeclared = [NSMutableSet set];
 			if ([gDeclared containsObject: uti.lowercaseString]) continue;
 			if (!loc) loc = [NSDictionary dictionaryWithContentsOfFile: [real stringByAppendingPathComponent: @"Contents/Resources/InfoPlist.loctable"]] ?: @{};
-			uint32_t u = AddType(db, d, bundle, loc, [key hasPrefix: @"UTExported"] ? 0x11 : 0x01);
+			uint32_t u = AddType(db, d, bundle, loc, [key hasPrefix: @"UTExported"] ? 0x11 : 0x01, nil);
 			if (u) { [gDeclared addObject: uti.lowercaseString]; [units addObject: @(u)]; }
 		}
 	}
