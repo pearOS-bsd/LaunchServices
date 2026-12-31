@@ -224,9 +224,11 @@ static NSString *SHA1UUID(NSData *d)
 static NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *gPoints;          /* "identifier platform" -> (unit, name string), for the database being built (a point exists once per platform: native and Catalyst) */
 static NSString *PointKey(NSString *ident, uint32_t platform) { return [NSString stringWithFormat: @"%@ %u", ident, platform]; }
 
+static NSSet<NSString *> *gDroppedPoints;          /* "identifier platform" of the points a client unregistered */
+
 static uint32_t RegisterExtensionPoint(ls_db *db, NSString *ident, NSDictionary *sdk, NSString *framework, uint32_t platform)
 {
-	if (!ident.length || ![sdk isKindOfClass: [NSDictionary class]] || gPoints[PointKey(ident, platform)]) return 0;
+	if (!ident.length || ![sdk isKindOfClass: [NSDictionary class]] || gPoints[PointKey(ident, platform)] || [gDroppedPoints containsObject: PointKey(ident, platform)]) return 0;
 	NSMutableDictionary *d = [sdk mutableCopy];
 	NSDictionary *cfg = [d[@"EXExtensionPointConfiguration"] isKindOfClass: [NSDictionary class]] ? d[@"EXExtensionPointConfiguration"] : nil;
 	uint32_t plist;
@@ -258,6 +260,15 @@ static uint32_t RegisterExtensionPoint(ls_db *db, NSString *ident, NSDictionary 
 	ls_bind(db, LS_T_EXTENSIONPOINTIDBINDING, S(db, ident), unit);
 	gPoints[PointKey(ident, platform)] = @[ @(unit), @(S(db, name)) ];
 	return unit;
+}
+
+/* the points registered and unregistered through com.apple.lsd.modifydb: the first ones are written again in every build, the second stay out */
+void LSDDropExtensionPoints(NSSet<NSString *> *dropped) { gDroppedPoints = [dropped copy]; }
+
+void LSDRegisterClientExtensionPoints(ls_db *db, NSArray<NSDictionary *> *points)
+{
+	for (NSDictionary *p in points)
+		RegisterExtensionPoint(db, p[@"name"], p[@"info"], p[@"path"], [p[@"platform"] unsignedIntValue]);
 }
 
 /* the extension points the frameworks declare (Info.plist NSExtensionSDK), registered before any plug-in (the Mac registers them with the libraries) */
@@ -405,8 +416,17 @@ void LSDNoteExecutable(NSString *path)
 	[gIdsWithExecutable addObject: bid.lowercaseString];
 }
 
+/* the Bundle units of the database being built, and the paths a client unregistered (they stay out until they are registered again) */
+static NSMutableDictionary<NSNumber *, NSString *> *gUnitPaths;
+static NSSet<NSString *> *gUnregistered;
+
+void LSDResetUnits(NSSet<NSString *> *unregistered) { gUnitPaths = [NSMutableDictionary dictionary]; gUnregistered = [unregistered copy]; }
+
+NSString *LSDBundlePathOfUnit(uint32_t unit) { return gUnitPaths[@(unit)]; }
+
 uint32_t LSDRegisterApplication(ls_db *db, NSString *path, uint32_t container)
 {
+	if ([gUnregistered containsObject: path.stringByStandardizingPath]) return 0;
 	NSString *real = [path stringByResolvingSymlinksInPath];
 	NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile: [real stringByAppendingPathComponent: @"Contents/Info.plist"]];
 	NSString *bid = info[@"CFBundleIdentifier"], *exe = info[@"CFBundleExecutable"] ?: @"";
@@ -494,6 +514,7 @@ uint32_t LSDRegisterApplication(ls_db *db, NSString *path, uint32_t container)
 	uint32_t plugs = RegisterPluginsOf(db, real, unit, container, 0);
 	if (plugs) { size_t len = 0; uint8_t *rec = ls_unit_payload(db, LS_T_BUNDLE, unit, &len); if (rec && len >= 524) p32(rec, 520, plugs); }	/* Bundle.plugins */
 	ls_set_sequence(db, seq);
+	gUnitPaths[@(unit)] = path.stringByStandardizingPath;
 	return unit;
 }
 

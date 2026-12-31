@@ -24,6 +24,68 @@ NSString *LSDHandlersPath(void)
 
 static NSString *Str(id v) { return [v isKindOfClass: [NSString class]] && [v length] ? v : nil; }
 
+/* The XML entitlements of a running program: csops(CS_OPS_ENTITLEMENTS_BLOB), answered by XNU and by darwinator from the code signature (an 8 byte
+ * blob header, then the property list). */
+extern int csops(pid_t pid, unsigned int ops, void *useraddr, size_t usersize);
+static NSDictionary *Entitlements(pid_t pid)
+{
+	static const size_t size = 1 << 17;
+	NSMutableData *d = [NSMutableData dataWithLength: size];
+	if (pid <= 0 || csops(pid, 7, d.mutableBytes, size) != 0) return nil;
+	const uint8_t *p = d.bytes;
+	size_t length = (size_t)p[4] << 24 | (size_t)p[5] << 16 | (size_t)p[6] << 8 | p[7];
+	if (length <= 8 || length > size) return nil;
+	id plist = [NSPropertyListSerialization propertyListWithData: [d subdataWithRange: NSMakeRange(8, length - 8)] options: 0 format: NULL error: NULL];
+	return [plist isKindOfClass: [NSDictionary class]] ? plist : nil;
+}
+
+int LSDCanModifyDefaultHandler(int pid, NSString *contentType, NSString *scheme)
+{
+	if (scheme && [scheme caseInsensitiveCompare: @"file"] == NSOrderedSame) return -50;
+	/* other schemes (mailto and the like) are open to every program */
+	if (scheme && [scheme caseInsensitiveCompare: @"http"] != NSOrderedSame && [scheme caseInsensitiveCompare: @"https"] != NSOrderedSame) return 0;
+	id value = Entitlements(pid)[@"com.apple.private.launchservices.changedefaulthandlers"];
+	if ([value isKindOfClass: [NSNumber class]] && [value boolValue]) return 0;
+	if ([value isKindOfClass: [NSArray class]])
+		for (id name in value) if ([name isKindOfClass: [NSString class]] && ([name isEqualToString: @"*"] || [name caseInsensitiveCompare: scheme ?: contentType] == NSOrderedSame)) return 0;
+	return -54;
+}
+
+int LSDCanRemoveHandlers(int pid)
+{
+	return LSDCanModifyDefaultHandler(pid, @"*", nil);
+}
+
+extern int proc_pidpath(int pid, void *buffer, uint32_t size);
+
+NSURL *LSDApplicationOfProcess(int pid)
+{
+	char buf[4096];
+	if (pid <= 0 || proc_pidpath(pid, buf, sizeof buf) <= 0) return nil;
+	for (NSString *p = @(buf); p.length > 1; p = p.stringByDeletingLastPathComponent)
+		if ([p.pathExtension isEqualToString: @"app"]) return [NSURL fileURLWithPath: p isDirectory: YES];
+	return nil;
+}
+
+int LSDSetPreference(int pid, NSURL *application, NSString *key, id value)
+{
+	if (!application.isFileURL || !key.length) return -50;
+	NSDictionary *ent = Entitlements(pid);
+	if ([ent[@"com.apple.security.app-sandbox"] boolValue] && ![ent[@"com.apple.private.launchservices.canmodifypreferences"] boolValue]) return -54;
+	NSString *bundle = [NSDictionary dictionaryWithContentsOfFile: [application.path stringByAppendingPathComponent: @"Contents/Info.plist"]][@"CFBundleIdentifier"];
+	if (![bundle isKindOfClass: [NSString class]] || !bundle.length) return -50;
+	NSData *bookmark = [application bookmarkDataWithOptions: 0 includingResourceValuesForKeys: nil relativeToURL: nil error: NULL];
+	if (!bookmark) return -50;
+	NSString *path = [LSDHandlersPath().stringByDeletingLastPathComponent stringByAppendingPathComponent: @"com.apple.LaunchServices.plist"];
+	NSMutableDictionary *file = [NSMutableDictionary dictionaryWithContentsOfFile: path] ?: [NSMutableDictionary dictionary];
+	NSMutableDictionary *apps = [file[key] isKindOfClass: [NSDictionary class]] ? [file[key] mutableCopy] : [NSMutableDictionary dictionary];
+	apps[bundle] = value ? @[ bookmark, value ] : nil;
+	file[key] = apps.count ? apps : nil;
+	[[NSFileManager defaultManager] createDirectoryAtPath: path.stringByDeletingLastPathComponent withIntermediateDirectories: YES attributes: nil error: NULL];
+	NSData *data = [NSPropertyListSerialization dataWithPropertyList: file format: (NSPropertyListFormat)200 options: 0 error: NULL];
+	return [data writeToFile: path options: NSDataWritingAtomic error: NULL] ? 0 : -10813;
+}
+
 static BOOL ParseVersion(NSString *s, uint64_t v[4])
 {
 	memset(v, 0, 32);

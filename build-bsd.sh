@@ -40,4 +40,5 @@ DARWINATOR="$P/darwinator" sh "$H/opentool/build-bsd.sh" "$OUT/opentool" && cp "
 if [ -n "$WITH_TESTS" ]; then clang $OBJC -c "$H/test/lsquery.m" -o "$OUT/o/lsquery.o" && $LD $L -framework Foundation -framework CoreFoundation -o "$OUT/lsquery" "$OUT/o/lsquery.o"
 	clang $OBJC -DPEAR_OPEN_HEADERS -c "$H/test/handlers_probe.m" -o "$OUT/o/handlers_probe.o" && $LD $L -framework Foundation -framework CoreFoundation -o "$OUT/handlers_probe" "$OUT/o/handlers_probe.o"
 	clang $OBJC -c "$H/test/services_probe.m" -o "$OUT/o/services_probe.o" && $LD $L -framework Foundation -framework CoreFoundation -o "$OUT/services_probe" "$OUT/o/services_probe.o"
-	clang $OBJC -c "$H/test/prompt_probe.m" -o "$OUT/o/prompt_probe.o" && $LD $L -framework Foundation -framework CoreFoundation -o "$OUT/prompt_probe" "$OUT/o/prompt_probe.o"; fi
+	clang $OBJC -c "$H/test/prompt_probe.m" -o "$OUT/o/prompt_probe.o" && $LD $L -framework Foundation -framework CoreFoundation -o "$OUT/prompt_probe" "$OUT/o/prompt_probe.o"
+	clang $OBJC -c "$H/test/modify_probe.m" -o "$OUT/o/modify_probe.o" && $LD $L -framework Foundation -framework CoreFoundation -o "$OUT/modify_probe" "$OUT/o/modify_probe.o"; fi

@@ -31,7 +31,7 @@ static void Dump(const char *step)
 #ifndef PEAR_OPEN_HEADERS
 #define SetType LSSetDefaultRoleHandlerForContentType
 #else
-/* a change of a content type's handler needs Apple's entitlement or the confirmation window (CoreServicesUIAgent, not in pearOS): the test sends what
+/* a change of a content type's handler needs Apple's entitlement or the confirmation window (CoreServicesUIAgent; this probe calls modifydb itself, so sign it with com.apple.private.launchservices.changedefaulthandlers): the test sends what
  * Launch Services sends for an entitled program */
 #import <objc/message.h>
 static OSStatus SetType(CFStringRef type, uint32_t roles, CFStringRef app)

@@ -4,6 +4,10 @@
 void LSDContainerRecord(uint8_t rec[24]);                                                     /* the 24-byte Container record of the root volume */
 uint32_t LSDVolumeContainer(ls_db *db);                                                      /* the Container record the bundles point at (once per database) */
 uint32_t LSDRegisterApplication(ls_db *db, NSString *path, uint32_t container);              /* the Bundle unit id, 0 if the bundle cannot be read */
+void LSDResetUnits(NSSet<NSString *> *unregistered);                                        /* start of a build; those paths are not registered */
+NSString *LSDBundlePathOfUnit(uint32_t unit);                                               /* the path of a Bundle unit of the last build */
+void LSDDropExtensionPoints(NSSet<NSString *> *dropped);                                    /* "identifier platform": not registered in this build */
+void LSDRegisterClientExtensionPoints(ls_db *db, NSArray<NSDictionary *> *points);          /* name, platform, path, info: after the frameworks' */
 NSUInteger LSDRegisterApplicationsIn(ls_db *db, NSArray<NSString *> *dirs, uint32_t container); /* every .app directly in these directories */
 NSUInteger LSDSeedApplications(ls_db *db, uint32_t container, NSMutableSet *visited);      /* the Mac's seeding: its search paths, scanned to any depth */
 void LSDLoadKeptPluginUUIDs(NSString *store);   /* the UUIDs given to plug-ins outside the system at the last build (store.pluginuuids) */
