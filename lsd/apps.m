@@ -420,7 +420,13 @@ void LSDNoteExecutable(NSString *path)
 static NSMutableDictionary<NSNumber *, NSString *> *gUnitPaths;
 static NSSet<NSString *> *gUnregistered;
 
-void LSDResetUnits(NSSet<NSString *> *unregistered) { gUnitPaths = [NSMutableDictionary dictionary]; gUnregistered = [unregistered copy]; }
+void LSDResetUnits(NSSet<NSString *> *unregistered)
+{
+	gUnitPaths = [NSMutableDictionary dictionary];
+	NSMutableSet *s = [NSMutableSet set];	/* standardized as the candidates are: on a Mac that takes /private away */
+	for (NSString *p in unregistered) [s addObject: p.stringByStandardizingPath];
+	gUnregistered = s;
+}
 
 NSString *LSDBundlePathOfUnit(uint32_t unit) { return gUnitPaths[@(unit)]; }
 
