@@ -14,6 +14,8 @@
 #import "apps.h"
 #import "handlers.h"
 
+extern uint32_t notify_post(const char *name);
+
 #define MSG(T, ...) ((T (*)(__VA_ARGS__))objc_msgSend)
 
 static void Log(NSString *fmt, ...) NS_FORMAT_FUNCTION(1, 2);
@@ -56,6 +58,7 @@ static BOOL ReadPrevious(NSString *path, uint8_t uuid[16], uint64_t *seq)
 @property (copy) NSString *storePath;
 @property (strong) NSMutableDictionary<NSString *, id> *state; /* what com.apple.lsd.modifydb changed and every rebuild applies again (store.lsdstate) */
 @property (assign) uint64_t sequence;
+@property (assign) BOOL serving;                                 /* clients exist: tell them of a new database */
 - (BOOL)writeDatabase;
 - (void)loadState;
 - (BOOL)saveState;
@@ -126,6 +129,12 @@ static BOOL ReadPrevious(NSString *path, uint8_t uuid[16], uint64_t *seq)
 	NSString *tmp = [self.storePath stringByAppendingFormat: @".%d", getpid()];
 	BOOL ok = [d writeToFile: tmp options: 0 error: NULL] && chmod(tmp.fileSystemRepresentation, 0644) == 0 && rename(tmp.fileSystemRepresentation, self.storePath.fileSystemRepresentation) == 0;
 	if (ok) LSDSaveKeptPluginUUIDs(self.storePath);
+	/* a running client keeps the database it has until this notification (_LSDatabaseNotificationCheck: a notify token on the name that
+	 * -[_LSDefaults darwinNotificationNameForBaseName:optionalSessionKey:] makes) */
+	if (ok && self.serving) {
+		NSString *name = getuid() ? [NSString stringWithFormat: @"user.uid.%u.com.apple.LaunchServices.database", getuid()] : @"com.apple.LaunchServices.database";
+		notify_post(name.UTF8String);
+	}
 	Log(@"database %@: %lu bytes, sequence %llu: %s", self.storePath, (unsigned long)n, (unsigned long long)in.sequence, ok ? "written" : "FAILED");
 	return ok;
 }
@@ -333,6 +342,7 @@ int main(int argc, char **argv)
 			return ok ? 0 : 1;
 		}
 		[read loadState];
+		read.serving = YES;
 		if (![read writeDatabase]) fprintf(stderr, "lsd: cannot write the database %s\n", read.storePath.UTF8String);
 		NSXPCListener *mapdb = [[NSXPCListener alloc] initWithMachServiceName: @"com.apple.lsd.mapdb"];
 		mapdb.delegate = read;
